@@ -1,0 +1,78 @@
+// Storage port. localStorage today; a WeChat build can wrap wx.setStorageSync
+// behind the same getItem / setItem / removeItem methods.
+
+export const LAST_KEY = 'german-review:last';
+
+export function progressKey(roundId) {
+  return `german-review:progress:${encodeURIComponent(roundId)}`;
+}
+
+export function createMemoryStorage(initial) {
+  const map = new Map(initial ? Object.entries(initial) : []);
+  return {
+    getItem(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    setItem(key, value) {
+      map.set(key, String(value));
+      return true;
+    },
+    removeItem(key) {
+      map.delete(key);
+      return true;
+    },
+  };
+}
+
+export function createLocalStorageAdapter(storage) {
+  const box = storage || globalThis.localStorage;
+  return {
+    getItem(key) {
+      try {
+        return box.getItem(key);
+      } catch {
+        return null;
+      }
+    },
+    setItem(key, value) {
+      try {
+        box.setItem(key, String(value));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    removeItem(key) {
+      try {
+        box.removeItem(key);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+export function readProgress(storage, roundId) {
+  const raw = storage.getItem(progressKey(roundId));
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw);
+    if (!data || data.v !== 1 || !data.state || !data.round) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function writeProgress(storage, round, state) {
+  const payload = {
+    v: 1,
+    savedAt: new Date().toISOString(),
+    round,
+    state,
+  };
+  const ok = storage.setItem(progressKey(round.roundId), JSON.stringify(payload));
+  if (ok) storage.setItem(LAST_KEY, round.roundId);
+  return ok;
+}

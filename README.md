@@ -1,2 +1,57 @@
-# german_reviewer
-help you lern German
+# 德语词汇复习
+
+给中文母语、德语从 B1.1 走向 B2 用的复习页，也是以后微信小程序复习模块的原型。界面是简体中文。没有框架，没有构建步骤，浏览器直接打开。
+
+页面地址（启用 GitHub Pages 之后）：
+
+https://sunyihao25392539-source.github.io/german_reviewer/
+
+## 怎么用
+
+1. 打开页面。它会去读仓库里最新一张还开着的、带 `round` 标签的 Issue。没有，或格式不对，就用内置第一轮（19 个词）。
+2. 四步，一次一题：翻卡 → 选词义 → 中译德默写 → 造句或翻译。作答之前不显示答案和解释。
+3. 翻卡可以点按翻面。向右滑是认识，向左滑是不认识，向下滑是模糊，下面也有按钮。名词按冠词上色：der 蓝、die 红、das 绿。默写可以用 ä ö ü ß 以及大写按钮，写成 ae / oe / ue / ss 也算对。名词要带冠词，漏了或错了会单独提示。
+4. 每答一题都会写进这台浏览器。关掉再打开，从同一题继续。换浏览器、换设备，或清除站点数据，进度会丢。
+5. 练完（做到一半也可以）点「提交结果」。会打开一张填好的 GitHub Issue：标题 `复习结果 <轮次> <日期>`，标签 `result`，指派给你，正文是一段结果 JSON。若窗口被拦截，用「复制结果」。
+6. 「重新开始本轮」会清掉这一轮在本机的进度。
+
+## 架构（很短）
+
+| 目录 | 做什么 |
+| --- | --- |
+| `core/` | 排期、出题、评分、结果 JSON。不碰 DOM，也不发请求 |
+| `adapters/storage.js` | 存储接口。现在是 `localStorage`，以后可以换成 `wx.setStorage` |
+| `adapters/sync.js` | 同步接口。现在用公开的 GitHub API 读轮次，用预填 Issue 交结果；以后可以换成微信云函数 |
+| `ui/` | 页面 |
+
+模块之间怎么接、数据长什么样，写在 [docs/architecture.md](docs/architecture.md) 和 [docs/data-format.md](docs/data-format.md)。发布下一轮时，新开一张带 `round` 标签的 Issue，正文放一个 `json` 代码块，并关掉上一张。
+
+## 本地查看和测试
+
+在仓库根目录：
+
+```bash
+python3 -m http.server 8765
+npm test
+```
+
+然后打开 http://127.0.0.1:8765/ 。测试用 Node 自带的 test runner，不需要安装依赖。
+
+## 放到 GitHub Pages 上
+
+仓库根目录有 `index.html`，也有 `.nojekyll`，所以两种方式都可以：
+
+1. **用 Actions（仓库里已经有 `.github/workflows/pages.yml`）**  
+   打开仓库 Settings → Pages → Build and deployment → Source，选 **GitHub Actions**，保存。推到 `main` 后，这个 workflow 会部署。
+
+2. **直接用 main 分支根目录**  
+   同一页 Source 选 **Deploy from a branch**，Branch 选 `main`，文件夹选 `/ (root)`，保存。
+
+两种不要一起开。当前这个 token 改不了仓库的 Pages 设置，需要你自己点一次。
+
+另外请在 Issues → Labels 里建两个标签（接口没有创建标签的权限）：
+
+- `result`：复习结果回传
+- `round`：一轮复习题目
+
+没有 `result` 标签时，预填链接里的标签会被 GitHub 忽略，指派触发不到「德语复习结果回传」。
