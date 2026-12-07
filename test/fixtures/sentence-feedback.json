@@ -1,0 +1,80 @@
+{
+  "v": 1,
+  "roundId": "r-fixture-feedback",
+  "created": "2026-12-08",
+  "feedback": [
+    {
+      "id": "ebenfalls",
+      "de": "ebenfalls",
+      "zh": "我也住在亚琛。",
+      "typed": "Ich wohne ebenfalls in Aachen",
+      "verdict": "ok",
+      "fix": "Ich wohne ebenfalls in Aachen.",
+      "why": "句子是对的。ebenfalls 放在动词后面，动词仍然第二位。"
+    },
+    {
+      "id": "trotzdem",
+      "de": "trotzdem",
+      "zh": "下雨了，我还是去跑步。",
+      "typed": "Obwohl es regnet, gehe ich joggen.",
+      "verdict": "alt",
+      "fix": "Es regnet. Trotzdem gehe ich joggen.",
+      "why": "这句话语法是对的，但用的是 obwohl，不是 trotzdem。trotzdem 是副词，放句首时动词紧跟第二位。"
+    },
+    {
+      "id": "verschicken",
+      "de": "verschicken",
+      "zh": "我昨天给我的朋友寄了一个包裹。",
+      "typed": "Ich habe gestern mein Freund ein Paket verschickt.",
+      "verdict": "partial",
+      "fix": "Ich habe gestern meinem Freund ein Paket verschickt.",
+      "why": "时态和 verschickt 都对。mein Freund 要改成三格 meinem Freund，因为是「寄给谁」。Paket 的拼写也是对的。"
+    },
+    {
+      "id": "nicht",
+      "de": "nicht",
+      "zh": "今天我不去上课。",
+      "typed": "Ich gehe nicht heute zur Uni.",
+      "verdict": "wrong",
+      "fix": "Ich gehe heute nicht zur Uni.",
+      "why": "nicht 贴在 heute 前面，意思变成「不是今天去」。整句否定时，heute 在前，nicht 放在 zur Uni 前面。"
+    }
+  ],
+  "items": [
+    {
+      "id": "ebenfalls",
+      "de": "ebenfalls",
+      "pos": "副词",
+      "zh": "也；同样",
+      "info": ["较礼貌的“也”。"],
+      "ex": ["Danke, ebenfalls!", "谢谢，你也一样！"],
+      "tag": "error",
+      "why": "上一轮造句需要再看一次",
+      "mc": {
+        "q": "ebenfalls 的意思是？",
+        "options": ["刚才", "也；同样"],
+        "ans": 1,
+        "why": "ebenfalls = 也、同样。"
+      },
+      "sp": {
+        "prompt": "也；同样（副词）",
+        "answers": ["ebenfalls"],
+        "note": "eben-falls。"
+      },
+      "sen": {
+        "zh": "我也住在亚琛。",
+        "ref": "Ich wohne ebenfalls in Aachen.",
+        "points": ["ebenfalls 放在动词后面"]
+      },
+      "fb": {
+        "id": "ebenfalls",
+        "de": "ebenfalls",
+        "zh": "我也住在亚琛。",
+        "typed": "Ich wohne ebenfalls in Aachen",
+        "verdict": "ok",
+        "fix": "Ich wohne ebenfalls in Aachen.",
+        "why": "句子是对的。只差一个句号，意思没有问题。"
+      }
+    }
+  ]
+}

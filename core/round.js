@@ -2,6 +2,7 @@
 
 const ART = new Set(['der', 'die', 'das']);
 const TAG = new Set(['error', 'new', 'old']);
+const VERDICT = new Set(['ok', 'alt', 'partial', 'wrong']);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function isStr(v) {
@@ -78,6 +79,20 @@ function validateItem(item, index, ids) {
       }
     }
   }
+  if (item.fb != null) errors.push(...validateFeedbackEntry(item.fb, `${p}.fb`));
+  return errors;
+}
+
+function validateFeedbackEntry(entry, path) {
+  const errors = [];
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [path];
+  if (!isStr(entry.id)) errors.push(`${path}.id`);
+  if (!isStr(entry.de)) errors.push(`${path}.de`);
+  if (entry.zh != null && typeof entry.zh !== 'string') errors.push(`${path}.zh`);
+  if (typeof entry.typed !== 'string') errors.push(`${path}.typed`);
+  if (!VERDICT.has(entry.verdict)) errors.push(`${path}.verdict`);
+  if (typeof entry.fix !== 'string' || !entry.fix.trim()) errors.push(`${path}.fix`);
+  if (typeof entry.why !== 'string' || !entry.why.trim()) errors.push(`${path}.why`);
   return errors;
 }
 
@@ -94,6 +109,10 @@ export function validateRound(data) {
   const ids = new Set();
   if (Array.isArray(data.items)) {
     data.items.forEach((item, i) => errors.push(...validateItem(item, i, ids)));
+  }
+  if (data.feedback != null) {
+    if (!Array.isArray(data.feedback)) errors.push('feedback');
+    else data.feedback.forEach((entry, i) => errors.push(...validateFeedbackEntry(entry, `feedback[${i}]`)));
   }
   if (errors.length) return { ok: false, errors };
   return { ok: true, round: data, errors: [] };

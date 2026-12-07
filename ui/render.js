@@ -74,7 +74,7 @@ function shell(ctx, ...body) {
     ctx.resumed && model.stage !== 'intro'
       ? h('p', { class: 'banner', dataset: { testid: 'resume' }, text: '已从上次进度继续。关掉页面不会丢掉这一轮。' })
       : null,
-    h('h2', { dataset: { testid: 'stage' }, text: TITLES[model.stage] || '' }),
+    h('h2', { dataset: { testid: 'stage' }, text: ctx.heading || TITLES[model.stage] || '' }),
     steps,
     ...body,
     model.stage === 'intro' ? null : footer(ctx),
@@ -102,6 +102,9 @@ function footer(ctx) {
         : null,
       h('button', { class: 'btn', type: 'button', dataset: { action: 'copy', testid: 'copy' }, text: '复制结果' }),
       h('button', { class: 'btn btn-ghost', type: 'button', dataset: { action: 'restart' }, text: '重新开始本轮' }),
+      ctx.hasFeedback
+        ? h('button', { class: 'btn btn-ghost', type: 'button', dataset: { action: 'feedback', testid: 'open-feedback' }, text: '上轮批改' })
+        : null,
     ),
     ctx.model.submitted
       ? h('p', { class: 'saved-line', dataset: { testid: 'submitted' }, text: '已在本机标记为已提交。需要的话可以再交一次。' })
@@ -305,7 +308,16 @@ function renderMc(ctx) {
   );
 }
 
-function diffBlock(diff) {
+const VERDICT_LABEL = {
+  ok: '对',
+  alt: '对，但用法不同',
+  partial: '部分对',
+  wrong: '不对',
+};
+
+function diffBlock(diff, labels) {
+  const typedLabel = labels && labels.typed ? labels.typed : '你的答案';
+  const targetLabel = labels && labels.target ? labels.target : '正确答案';
   const line = (parts, label, missClass) =>
     h(
       'div',
@@ -315,7 +327,11 @@ function diffBlock(diff) {
         ? parts.map((part) => h('span', { class: part.hit ? 'hit' : missClass, text: part.ch }))
         : h('span', { class: 'diff-label', text: '（空）' }),
     );
-  return h('div', { class: 'diff' }, line(diff.typed, '你的答案', 'miss'), line(diff.target, '正确答案', 'extra'));
+  return h('div', { class: 'diff' }, line(diff.typed, typedLabel, 'miss'), line(diff.target, targetLabel, 'extra'));
+}
+
+function verdictBadge(verdict) {
+  return h('span', { class: `badge ${verdict}`, text: VERDICT_LABEL[verdict] || verdict });
 }
 
 function renderSpell(ctx) {
@@ -401,6 +417,12 @@ function renderSentence(ctx) {
       ? h(
           'div',
           null,
+          h('p', { class: 'subhead', text: '你写的' }),
+          h('div', {
+            class: 'mine',
+            dataset: { testid: 'my-sentence' },
+            text: sen.typed ? sen.typed : '（这次没写）',
+          }),
           h('p', { class: 'subhead', text: '参考答案' }),
           h('div', { class: 'ref', text: sen.ref }),
           h('p', { class: 'subhead', text: '对照要点' }),
@@ -409,16 +431,69 @@ function renderSentence(ctx) {
             { class: 'points' },
             sen.points.map((point) => h('li', { text: point })),
           ),
-          h('p', { class: 'help', text: '对照你写的句子，自评一下。' }),
-          h(
-            'div',
-            { class: 'actions' },
-            h('button', { class: 'btn btn-primary', type: 'button', dataset: { action: 'rate-sen', rating: 'ok' }, text: '写对了' }),
-            h('button', { class: 'btn', type: 'button', dataset: { action: 'rate-sen', rating: 'partial' }, text: '基本对，有小错' }),
-            h('button', { class: 'btn', type: 'button', dataset: { action: 'rate-sen', rating: 'wrong' }, text: '没写对' }),
-          ),
+          sen.fb
+            ? h(
+                'div',
+                { class: 'fb-note', dataset: { testid: 'last-fb' } },
+                h('p', { class: 'subhead', text: '上次批改' }),
+                verdictBadge(sen.fb.verdict),
+                h('p', { text: sen.fb.fix }),
+                h('p', { class: 'why', text: sen.fb.why }),
+              )
+            : null,
+          h('p', { class: 'help', text: '提交后由 AI 批改，下一轮开头可以看到批改。' }),
+          h('button', {
+            class: 'btn btn-primary',
+            type: 'button',
+            dataset: { action: 'continue-sentence', testid: 'continue' },
+            text: '继续',
+          }),
         )
       : null,
+  );
+}
+
+function renderFeedback(ctx) {
+  const backLabel = ctx.model.stage === 'intro' ? null : '返回练习';
+  return shell(
+    ctx,
+    h('p', { class: 'help', text: '这是上一轮造句的批改。红色划掉的是和改写对不上的地方，绿色下划线是改成的字。' }),
+    h(
+      'div',
+      { class: 'feedback', dataset: { testid: 'feedback' } },
+      (ctx.feedback || []).map((card) =>
+        h(
+          'article',
+          { class: 'fb-card', dataset: { verdict: card.verdict } },
+          h(
+            'header',
+            { class: 'fb-head' },
+            h('h3', { text: card.de }),
+            verdictBadge(card.verdict),
+          ),
+          card.zh ? h('p', { class: 'subhead', text: card.zh }) : null,
+          diffBlock(card.diff, { typed: '你写的', target: '改成' }),
+          h('p', { class: 'why', text: card.why }),
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'actions' },
+      ctx.model.stage === 'intro'
+        ? h('button', {
+            class: 'btn btn-primary',
+            type: 'button',
+            dataset: { action: 'start', testid: 'start' },
+            text: '开始本轮',
+          })
+        : h('button', {
+            class: 'btn btn-primary',
+            type: 'button',
+            dataset: { action: 'close-feedback', testid: 'close-feedback' },
+            text: backLabel,
+          }),
+    ),
   );
 }
 
@@ -429,6 +504,18 @@ function mark(value, kind) {
   if (value === 'ok') return '✓';
   if (value === 'partial') return '~';
   return '✗';
+}
+
+function sentenceMark(row) {
+  if (row.sen) return mark(row.sen, 'sen');
+  if (row.senTyped) return '待批改';
+  return '—';
+}
+
+function sentenceMarkClass(row) {
+  if (row.sen) return markClass(row.sen, 'sen');
+  if (row.senTyped) return 'warn';
+  return '';
 }
 
 function markClass(value, kind) {
@@ -482,7 +569,7 @@ function renderDone(ctx) {
             ' · 默写 ',
             h('span', { class: `mark ${markClass(row.sp, 'bool')}`, text: mark(row.sp, 'bool') }),
             ' · 造句 ',
-            h('span', { class: `mark ${markClass(row.sen, 'sen')}`, text: mark(row.sen, 'sen') }),
+            h('span', { class: `mark ${sentenceMarkClass(row)}`, text: sentenceMark(row) }),
           ),
           h('p', { text: `${row.when} · ${row.level}` }),
         ),
@@ -491,7 +578,7 @@ function renderDone(ctx) {
     h(
       'p',
       { class: 'help' },
-      '建议日期：选义或默写错了，明天重练；翻卡不是「认识」或造句只对了一部分，2 天后；全对的新词 4 天后，旧词 7 天后；错题线索即使全对，也在 2 天后再确认。这只是建议，下一轮仍由你确认。',
+      '建议日期：选义或默写错了，明天重练；翻卡不是「认识」，2 天后；全对的新词 4 天后，旧词 7 天后；错题线索即使全对，也在 2 天后再确认。造句不在这里打分，提交后由 AI 批改。这只是建议，下一轮仍由你确认。',
     ),
   );
 }
@@ -499,7 +586,8 @@ function renderDone(ctx) {
 export function render(root, ctx) {
   const model = ctx.model;
   let view;
-  if (model.stage === 'intro') view = renderIntro(ctx);
+  if (ctx.showFeedback) view = renderFeedback({ ...ctx, heading: '上轮造句批改' });
+  else if (model.stage === 'intro') view = renderIntro(ctx);
   else if (model.empty) {
     view = shell(
       ctx,

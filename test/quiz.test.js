@@ -12,9 +12,9 @@ import {
   giveUpSpell,
   hydrate,
   initialState,
+  continueSentence,
   markSubmitted,
   present,
-  rateSentence,
   restart,
   revealSentence,
   setTyped,
@@ -67,10 +67,18 @@ test('answers stay hidden until the learner answers', () => {
   assert.equal(sentence.sentence.ref, null);
   assert.equal(JSON.stringify(sentence).includes(currentItem(round, state).sen.ref), false);
   state = setTyped(state, 'Versuch.');
-  state = revealSentence(state);
-  assert.equal(present(round, state).sentence.ref, currentItem(round, state).sen.ref);
-  const rated = rateSentence(state, round, 'partial');
-  assert.equal(rated.results[currentItem(round, state).id].sen, 'partial');
+  const before = present(round, state);
+  assert.equal(before.sentence.fb, null);
+  state = revealSentence(state, round);
+  const shown = present(round, state);
+  assert.equal(shown.sentence.ref, currentItem(round, state).sen.ref);
+  assert.equal(shown.sentence.typed, 'Versuch.');
+  const saved = shown;
+  const kept = continueSentence(state, round);
+  const id = currentItem(round, state).id;
+  assert.equal(kept.results[id].sen, undefined);
+  assert.equal(kept.results[id].senTyped, 'Versuch');
+  assert.equal(saved.sentence.typed, 'Versuch.');
 });
 
 test('spelling choices that would leak the headword hide it', () => {
@@ -149,8 +157,8 @@ test('submitted flag survives hydration and a full round reaches done', () => {
       state = advance(state, round);
     } else {
       state = setTyped(state, 'Satz.');
-      state = revealSentence(state);
-      state = rateSentence(state, round, 'ok');
+      state = revealSentence(state, round);
+      state = continueSentence(state, round);
     }
   }
   assert.equal(state.sentenceQueueIds.length, 8);
@@ -162,6 +170,51 @@ test('submitted flag survives hydration and a full round reaches done', () => {
   assert.equal(summary.rows.length, 19);
   assert.equal(summary.redo, 0);
   assert.ok(summary.smooth >= 1);
+});
+
+test('a revealed sentence stays on screen after reload, and old feedback waits until then', () => {
+  const graded = structuredClone(builtinRound);
+  const host = graded.items.find((item) => item.sen);
+  host.fb = {
+    id: host.id,
+    de: host.de,
+    typed: 'Versuch falsch.',
+    verdict: 'partial',
+    fix: 'Ein besserer Satz.',
+    why: '动词位置不对。时间状语可以放句首。',
+  };
+  let state = start(initialState(graded));
+  while (state.stage !== 'sentence') {
+    if (state.stage === 'flip') state = commitFlip(state, graded, 'know');
+    else if (state.stage === 'mc') {
+      state = answerMc(state, graded, currentItem(graded, state).mc.ans);
+      state = advance(state, graded);
+    } else {
+      state = answerSpell(state, graded, currentItem(graded, state).sp.answers[0]);
+      state = advance(state, graded);
+    }
+  }
+  let guard = 0;
+  while (currentItem(graded, state) && currentItem(graded, state).id !== host.id && guard < 8) {
+    state = setTyped(state, 'x');
+    state = revealSentence(state, graded);
+    state = continueSentence(state, graded);
+    guard += 1;
+  }
+  assert.equal(currentItem(graded, state).id, host.id);
+  const hidden = present(graded, state);
+  assert.equal(hidden.sentence.fb, null);
+  assert.equal(JSON.stringify(hidden).includes('Ein besserer Satz'), false);
+  state = setTyped(state, 'Ich wohne ebenfalls in Aachen.');
+  state = revealSentence(state, graded);
+  const shown = present(graded, state);
+  assert.equal(shown.sentence.typed, 'Ich wohne ebenfalls in Aachen.');
+  assert.equal(shown.sentence.ref != null, true);
+  assert.equal(shown.sentence.fb.verdict, 'partial');
+  const again = present(graded, hydrate(graded, JSON.parse(JSON.stringify(state))));
+  assert.equal(again.sentence.revealed, true);
+  assert.equal(again.sentence.typed, 'Ich wohne ebenfalls in Aachen.');
+  assert.equal(again.sentence.fb.why, host.fb.why);
 });
 
 test('core modules do not touch the DOM or network', () => {

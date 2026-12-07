@@ -28,6 +28,7 @@ const sync = createGitHubSync();
 
 let round = builtinRound;
 let state = quiz.initialState(round);
+let showFeedback = false;
 let sourceLabel = '内置第一轮';
 let sourceNote = '';
 let resumed = false;
@@ -48,9 +49,14 @@ function submission() {
   return prepareSubmission(round, state, localISODate());
 }
 
+function feedbackEntries() {
+  return Array.isArray(round.feedback) ? round.feedback : [];
+}
+
 function paint() {
   const flipAnim = animateFlip;
   animateFlip = false;
+  const entries = feedbackEntries();
   render(root, {
     model: quiz.present(round, state),
     roundId: round.roundId,
@@ -62,10 +68,14 @@ function paint() {
     submission: submission(),
     animateFlip: flipAnim,
     canSpeak: typeof globalThis.speechSynthesis === 'function' || !!globalThis.speechSynthesis,
+    hasFeedback: entries.length > 0,
+    feedback: quiz.presentFeedback(round),
+    showFeedback: showFeedback || (state.stage === 'intro' && entries.length > 0),
   });
 }
 
 function onStart() {
+  showFeedback = false;
   state = quiz.start(state);
   resumed = false;
   persist();
@@ -76,6 +86,7 @@ function onRestart() {
   if (!globalThis.confirm('确定清除本轮进度，从头开始？')) return;
   storage.removeItem(progressKey(round.roundId));
   state = quiz.restart(round);
+  showFeedback = false;
   resumed = false;
   manualCopy = '';
   persist();
@@ -162,14 +173,25 @@ function onGiveUp() {
 }
 
 function onReveal() {
-  state = quiz.revealSentence(state);
+  state = quiz.revealSentence(state, round);
   persist();
   paint();
 }
 
-function onRateSentence(rating) {
-  state = quiz.rateSentence(state, round, rating);
+function onContinueSentence() {
+  state = quiz.continueSentence(state, round);
   persist();
+  paint();
+}
+
+function onOpenFeedback() {
+  if (!feedbackEntries().length) return;
+  showFeedback = true;
+  paint();
+}
+
+function onCloseFeedback() {
+  showFeedback = false;
   paint();
 }
 
@@ -313,7 +335,9 @@ root.addEventListener('click', (e) => {
   else if (action === 'submit-spell') onSubmitSpell();
   else if (action === 'give-up') onGiveUp();
   else if (action === 'reveal') onReveal();
-  else if (action === 'rate-sen') onRateSentence(node.dataset.rating);
+  else if (action === 'continue-sentence') onContinueSentence();
+  else if (action === 'feedback') onOpenFeedback();
+  else if (action === 'close-feedback') onCloseFeedback();
   else if (action === 'copy') onCopy();
   else if (action === 'speak') onSpeak();
   else if (action === 'umlaut') onInsert(node.dataset.char || '');

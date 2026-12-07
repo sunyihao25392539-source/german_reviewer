@@ -65,7 +65,7 @@ loadLatestRound(): Promise<
 prepareSubmission(round, state, date) => { doc, title, body, url }
 ```
 
-`url` 最长约 7000 字符。超了就逐级缩短 `spTyped` / `senTyped`，并在文档上标 `cut: true`。JSON 本身由 `core/result.js` 的 `buildResultDocument` 生成，适配器不改字段含义。
+`url` 最长约 7000 字符。先缩短 `spTyped`，仍超长才缩短 `senTyped`，并在文档上标 `cut: true`。结果里不写 `sen`。JSON 本身由 `core/result.js` 的 `buildResultDocument` 生成，适配器不改字段含义。
 
 微信端以后把 `loadLatestRound` 换成云函数拉轮次，把 `prepareSubmission` 换成云函数收结果即可。评分和流程不用动。
 
@@ -82,7 +82,7 @@ validateRound(data) => { ok: true, round } | { ok: false, errors }
 
 ```js
 localISODate(now?) => 'YYYY-MM-DD'
-buildResultDocument(round, state, date, { typedLimit? }) => ResultV1
+buildResultDocument(round, state, date, { spellLimit?, sentenceLimit? }) => ResultV1
 fenceJson(doc) => string
 ```
 
@@ -102,15 +102,16 @@ answerMc(state, round, optionIndex)   // 第二次点击无效
 setTyped(state, text)
 answerSpell(state, round, raw)
 giveUpSpell(state, round)
-revealSentence(state)
-rateSentence(state, round, 'ok' | 'partial' | 'wrong')
+revealSentence(state, round)     // 记下 senTyped，并展示参考答案和学生原句
+continueSentence(state, round)   // 进入下一句，不写 sen
 advance(state, round)
 markSubmitted(state)
 restart(round)
 present(round, state, now?)    // 给界面的 view model
+presentFeedback(round)         // 上一轮 feedback；没有则是 []
 ```
 
-`present` 在作答前不带上正确答案：翻卡背面、`mc.correct` / `mc.why`、默写的 `verdict` 和 `note`、造句的 `ref` / `points` 都是 `null`。界面只画这份 view model，不自己去读 `item.mc.ans`。
+`present` 在作答前不带上正确答案：翻卡背面、`mc.correct` / `mc.why`、默写的 `verdict` 和 `note`、造句的 `ref` / `points`、以及词条上的 `fb` 都是 `null`。界面只画这份 view model，不自己去读 `item.mc.ans`。轮次顶层的 `feedback` 是上一轮已经批过的句子，开始前就可以看。
 
 混排在 `core/scheduler.js`。翻卡用原顺序，选词义步长 5，默写步长 7（19 个词时与 19 互质，每个词恰好出现一次）。步长和词数不互质时，改成错题 / 新词 / 旧词交错，避免丢掉词。造句队列按错题和错答加分，取前 8，再按默写顺序排回去。
 

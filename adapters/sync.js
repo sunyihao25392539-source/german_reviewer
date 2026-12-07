@@ -9,7 +9,8 @@ export const DEFAULT_REPO = 'german_reviewer';
 export const DEFAULT_ASSIGNEE = 'sunyihao25392539-source';
 export const MAX_ISSUE_URL = 7000;
 
-const TYPED_LIMITS = [Infinity, 180, 100, 60, 30, 12, 0];
+const SPELL_LIMITS = [Infinity, 120, 60, 24, 0];
+const SENTENCE_LIMITS = [Infinity, 240, 120, 60, 0];
 
 export function buildGitHubIssueUrl({
   owner = DEFAULT_OWNER,
@@ -27,12 +28,15 @@ export function buildGitHubIssueUrl({
   return `https://github.com/${owner}/${repo}/issues/new?${params.toString()}`;
 }
 
-/** Shrink typed answers until the prefilled new-issue URL fits. */
+/**
+ * Shrink the prefilled issue URL to MAX_ISSUE_URL.
+ * Spelling text is shortened first. senTyped is shortened only after
+ * spTyped has already been dropped and the URL is still too long.
+ */
 export function prepareSubmission(round, state, date, opts = {}) {
   const maxUrl = opts.maxUrl ?? MAX_ISSUE_URL;
-  let last = null;
-  for (const typedLimit of TYPED_LIMITS) {
-    const doc = buildResultDocument(round, state, date, { typedLimit });
+  const pack = (spellLimit, sentenceLimit) => {
+    const doc = buildResultDocument(round, state, date, { spellLimit, sentenceLimit });
     const title = `复习结果 ${doc.roundId} ${doc.date}`;
     const body = fenceJson(doc);
     const url = buildGitHubIssueUrl({
@@ -42,8 +46,17 @@ export function prepareSubmission(round, state, date, opts = {}) {
       body,
       assignees: opts.assignee,
     });
-    last = { doc, title, body, url };
-    if (url.length <= maxUrl) return last;
+    return { doc, title, body, url };
+  };
+  let last = null;
+  for (const spellLimit of SPELL_LIMITS) {
+    last = pack(spellLimit, Infinity);
+    if (last.url.length <= maxUrl) return last;
+  }
+  for (const sentenceLimit of SENTENCE_LIMITS) {
+    if (sentenceLimit === Infinity) continue;
+    last = pack(0, sentenceLimit);
+    if (last.url.length <= maxUrl) return last;
   }
   return last;
 }

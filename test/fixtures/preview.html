@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>上轮造句批改</title>
+  <link rel="stylesheet" href="../../styles.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import { presentFeedback } from '../../core/quiz.js';
+    import { render } from '../../ui/render.js';
+
+    const fixture = await fetch('./sentence-feedback.json').then((res) => res.json());
+    const root = document.querySelector('#app');
+    render(root, {
+      model: {
+        stage: 'intro',
+        roundId: fixture.roundId,
+        created: fixture.created,
+        totalItems: fixture.items.length,
+        pos: 0,
+        submitted: false,
+        stepIndex: -1,
+        steps: [
+          { id: 'flip', name: '翻卡' },
+          { id: 'mc', name: '选词义' },
+          { id: 'spell', name: '中译德默写' },
+          { id: 'sentence', name: '造句或翻译' },
+        ],
+        catalog: [],
+      },
+      roundId: fixture.roundId,
+      sourceLabel: '批改样例',
+      sourceNote: '',
+      resumed: false,
+      toast: '',
+      manualCopy: '',
+      submission: null,
+      animateFlip: false,
+      canSpeak: false,
+      hasFeedback: true,
+      feedback: presentFeedback(fixture),
+      showFeedback: true,
+      heading: '上轮造句批改',
+    });
+  </script>
+</body>
+</html>

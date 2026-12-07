@@ -11,7 +11,7 @@ import {
   currentItem,
   giveUpSpell,
   initialState,
-  rateSentence,
+  continueSentence,
   revealSentence,
   setTyped,
   start,
@@ -30,8 +30,8 @@ function driveAll(round) {
       state = advance(state, round);
     } else if (state.stage === 'sentence') {
       state = setTyped(state, 'Ich wohne ebenfalls in Aachen.');
-      state = revealSentence(state);
-      state = rateSentence(state, round, 'ok');
+      state = revealSentence(state, round);
+      state = continueSentence(state, round);
     }
   }
   return state;
@@ -52,7 +52,7 @@ test('finished result document uses schema v1 and compact keys', () => {
   assert.equal(first.mc, true);
   assert.equal(first.sp, true);
   assert.equal(first.spTyped, 'ebenfalls');
-  assert.equal(first.sen, 'ok');
+  assert.equal(first.sen, undefined);
   assert.equal(first.senTyped, 'Ich wohne ebenfalls in Aachen');
   const paket = doc.items.find((item) => item.id === 'paket');
   assert.equal(paket.sen, undefined);
@@ -68,6 +68,23 @@ test('mid-round submission only includes answered items', () => {
   assert.deepEqual(doc.items[0], { id: 'ebenfalls', flip: 'unknown' });
 });
 
+test('spelling is truncated before any sentence text', () => {
+  const round = builtinRound;
+  const state = driveAll(round);
+  for (const item of round.items) {
+    const row = state.results[item.id];
+    if (!row) continue;
+    row.spTyped = '错'.repeat(400);
+    if (row.senTyped) row.senTyped = 'Ich wohne ebenfalls in Aachen';
+  }
+  const sub = prepareSubmission(round, state, '2026-12-06');
+  assert.ok(sub.url.length <= MAX_ISSUE_URL, `url length ${sub.url.length}`);
+  assert.equal(sub.doc.cut, true);
+  const kept = sub.doc.items.find((item) => item.senTyped);
+  assert.equal(kept.senTyped, 'Ich wohne ebenfalls in Aachen');
+  assert.equal(sub.doc.items.some((item) => item.sen), false);
+});
+
 test('prefilled issue URL stays under 7000 chars and round-trips the json', () => {
   const round = builtinRound;
   const state = driveAll(round);
@@ -75,7 +92,7 @@ test('prefilled issue URL stays under 7000 chars and round-trips the json', () =
     const row = state.results[item.id];
     if (row) {
       row.spTyped = '错'.repeat(400);
-      row.senTyped = '我写了一句很长的中文句子'.repeat(40);
+      row.senTyped = '我写了一句很长的中文句子'.repeat(80);
     }
   }
   const sub = prepareSubmission(round, state, '2026-12-06');
@@ -92,7 +109,7 @@ test('prefilled issue URL stays under 7000 chars and round-trips the json', () =
   const parsed = JSON.parse(fenced[1]);
   assert.equal(parsed.v, 1);
   assert.equal(parsed.cut, true);
-  assert.ok(parsed.items.some((item) => typeof item.spTyped === 'string' && item.spTyped.endsWith('…') || item.spTyped == null));
+  assert.ok(parsed.items.some((item) => item.senTyped == null || item.senTyped.endsWith('…')));
 });
 
 test('a normal submission does not set cut', () => {

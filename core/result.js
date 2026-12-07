@@ -14,7 +14,7 @@ export function itemHasAnswer(result) {
     result.flip != null ||
     typeof result.mc === 'boolean' ||
     typeof result.sp === 'boolean' ||
-    result.sen != null
+    (typeof result.senTyped === 'string' && result.senTyped.length > 0)
   );
 }
 
@@ -25,18 +25,32 @@ function clip(text, limit) {
   return text.slice(0, limit) + '…';
 }
 
+function takeField(value, limit, mark) {
+  if (typeof value !== 'string' || !value) return undefined;
+  if (limit === Infinity) return value;
+  const next = clip(value, limit);
+  if (next !== value) mark.cut = true;
+  if (!next) {
+    mark.cut = true;
+    return undefined;
+  }
+  return next;
+}
+
 /**
  * Build the result payload.
  * Unanswered keys are omitted. A finished round lists every item; a mid-round
  * submit lists only items that already have an answer.
- * typedLimit shortens spTyped / senTyped (0 drops them) and sets cut:true
- * when anything was actually shortened or dropped.
+ * `sen` is never written: sentence grading happens on the next round.
+ * spellLimit / sentenceLimit shorten spTyped / senTyped. 0 drops the field.
+ * Either limit sets cut:true when text was actually shortened or dropped.
  */
 export function buildResultDocument(round, state, date, opts = {}) {
-  const limit = opts.typedLimit ?? Infinity;
+  const spellLimit = opts.spellLimit ?? Infinity;
+  const sentenceLimit = opts.sentenceLimit ?? Infinity;
   const includeAll = state.stage === 'done';
   const items = [];
-  let cut = false;
+  const mark = { cut: false };
   for (const item of round.items) {
     const r = (state.results && state.results[item.id]) || {};
     const answered = itemHasAnswer(r);
@@ -45,23 +59,14 @@ export function buildResultDocument(round, state, date, opts = {}) {
     if (r.flip) out.flip = r.flip;
     if (typeof r.mc === 'boolean') out.mc = r.mc;
     if (typeof r.sp === 'boolean') out.sp = r.sp;
-    if (typeof r.spTyped === 'string' && r.spTyped) {
-      const next = clip(r.spTyped, limit);
-      if (next && next !== r.spTyped) cut = true;
-      if (!next && limit !== Infinity) cut = true;
-      if (next) out.spTyped = next;
-    }
-    if (r.sen) out.sen = r.sen;
-    if (typeof r.senTyped === 'string' && r.senTyped) {
-      const next = clip(r.senTyped, limit);
-      if (next && next !== r.senTyped) cut = true;
-      if (!next && limit !== Infinity) cut = true;
-      if (next) out.senTyped = next;
-    }
+    const spTyped = takeField(r.spTyped, spellLimit, mark);
+    if (spTyped) out.spTyped = spTyped;
+    const senTyped = takeField(r.senTyped, sentenceLimit, mark);
+    if (senTyped) out.senTyped = senTyped;
     items.push(out);
   }
   const doc = { v: 1, roundId: round.roundId, date, items };
-  if (cut) doc.cut = true;
+  if (mark.cut) doc.cut = true;
   return doc;
 }
 

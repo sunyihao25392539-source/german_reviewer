@@ -194,17 +194,21 @@ export function giveUpSpell(state, round) {
   return withResult({ ...state, typed: '', verdict }, item.id, { sp: false, spTyped: '（不会）' });
 }
 
-export function revealSentence(state) {
+export function revealSentence(state, round) {
   if (state.stage !== 'sentence' || state.revealed) return state;
-  return { ...state, revealed: true };
-}
-
-export function rateSentence(state, round, rating) {
-  if (state.stage !== 'sentence' || !state.revealed || !RATINGS.has(rating)) return state;
   const item = currentItem(round, state);
   if (!item) return state;
   const typed = normalize(state.typed || '');
-  return advance(withResult(state, item.id, { sen: rating, senTyped: typed }), round);
+  return withResult({ ...state, revealed: true }, item.id, { senTyped: typed });
+}
+
+/** Leave this sentence. The text is kept; the verdict comes on the next round. */
+export function continueSentence(state, round) {
+  if (state.stage !== 'sentence' || !state.revealed) return state;
+  const item = currentItem(round, state);
+  if (!item) return state;
+  const typed = normalize(state.typed || '');
+  return advance(withResult(state, item.id, { senTyped: typed }), round);
 }
 
 export function markSubmitted(state) {
@@ -261,6 +265,7 @@ export function present(round, state, now = new Date()) {
         mc: typeof result.mc === 'boolean' ? result.mc : null,
         sp: typeof result.sp === 'boolean' ? result.sp : null,
         sen: result.sen || null,
+        senTyped: result.senTyped || null,
         days: suggestion.days,
         level: suggestion.level,
         when: reviewDateLabel(suggestion.days, now),
@@ -271,7 +276,7 @@ export function present(round, state, now = new Date()) {
       rows,
       smooth: rows.filter((row) => row.level === '顺利').length,
       redo: rows.filter((row) => row.days === 1).length,
-      sentenced: rows.filter((row) => row.sen).length,
+      sentenced: rows.filter((row) => row.senTyped).length,
     };
   }
 
@@ -351,6 +356,8 @@ export function present(round, state, now = new Date()) {
   }
 
   if (state.stage === 'sentence') {
+    const savedTyped = state.results[item.id] && state.results[item.id].senTyped;
+    const typed = state.typed || (state.revealed && savedTyped) || '';
     return {
       ...frame,
       sentence: {
@@ -358,13 +365,33 @@ export function present(round, state, now = new Date()) {
         art: item.art || null,
         de: item.de,
         zh: item.sen.zh,
-        typed: state.typed,
+        typed,
         revealed: !!state.revealed,
         ref: state.revealed ? item.sen.ref : null,
         points: state.revealed ? item.sen.points.slice() : null,
+        fb: state.revealed && item.fb ? feedbackCard(item.fb) : null,
       },
     };
   }
 
   return frame;
+}
+
+function feedbackCard(entry) {
+  return {
+    id: entry.id,
+    de: entry.de,
+    zh: entry.zh || '',
+    typed: entry.typed,
+    fix: entry.fix,
+    verdict: entry.verdict,
+    why: entry.why,
+    diff: diffParts(entry.typed || '', entry.fix || ''),
+  };
+}
+
+/** Previous round's sentence grades. Empty when the round has no feedback. */
+export function presentFeedback(round) {
+  const list = round && Array.isArray(round.feedback) ? round.feedback : [];
+  return list.map((entry) => feedbackCard(entry));
 }

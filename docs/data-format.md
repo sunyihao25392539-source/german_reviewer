@@ -12,8 +12,10 @@
 4. **`spTyped` / `senTyped` 先做规范化再保存：** 去掉首尾空白、把连续空白收成一个空格、去掉结尾的 `.` `!` `?` `。` `！` `？`。所以句号不会出现在结果里。
 5. **Issue 正文只有一个 ` ```json ` 代码块**，前面不加说明文字，避免中文把 URL 撑爆。标题、标签、指派仍在 query 里。
 6. **日期 `date` 用浏览器本地日历**，不是 UTC。
-7. **轮次 JSON 没有改。** 读不到、或最新一条 open `round` 议题不合法时，用内置第一轮 `r-20261201-1`。只看最新的一条，不会退回更旧的议题。
-8. **本地进度是另一份文档**（见文末），只存在这台浏览器的 `localStorage`。
+7. **造句不再自评。** 结果里不要写 `sen`。有 `senTyped` 就是待批改。批改写在下一轮的 `feedback`（见下文），不是写回这张结果。
+8. **缩短顺序：** 为了把 URL 压进 7000 字符，先缩短或丢掉 `spTyped`。只有这样仍然超长时，才缩短 `senTyped`。句子尽量原样保留。
+9. **轮次 JSON 增加可选批改，旧轮次不用改。** 没有 `feedback` 的轮次（例如 `r-20261208-1`）仍然合法。读不到、或最新一条 open `round` 议题不合法时，用内置第一轮 `r-20261201-1`。只看最新的一条，不会退回更旧的议题。
+10. **本地进度是另一份文档**（见文末），只存在这台浏览器的 `localStorage`。
 
 ## 结果 JSON（网页 → Issue，schema v1）
 
@@ -40,7 +42,6 @@
       "mc": true,
       "sp": true,
       "spTyped": "ebenfalls",
-      "sen": "ok",
       "senTyped": "Ich wohne ebenfalls in Aachen"
     }
   ]
@@ -58,16 +59,91 @@
 | `items[].mc` | 选词义对错，布尔值 |
 | `items[].sp` | 默写是否算对。变音符用 ae/oe/ue/ss、以及仅大小写不同，都算对（`true`），页面上仍会提示标准写法。漏冠词或冠词错误是 `false` |
 | `items[].spTyped` | 规范化后的默写。放弃时为 `（不会）` |
-| `items[].sen` | 造句自评：`ok`、`partial`、`wrong` |
-| `items[].senTyped` | 规范化后的句子 |
+| `items[].senTyped` | 规范化后的句子。出现这个字段就表示造句待批改。不要写 `sen` |
 
-没有 `sen` 的词（例如 `paket`）不会出现造句字段。
+没有造句的词（例如 `paket`）不会出现 `senTyped`。空字符串也会省略。
 
-页面上的「建议下次复习」**不写入**这份 JSON。间隔规则是：选义或默写错了，或造句自评为错 → 1 天；翻卡不是认识，或造句为部分对 → 2 天；错题线索即使全对 → 2 天；新词全对 → 4 天；旧词全对 → 7 天。
+页面上的「建议下次复习」**不写入**这份 JSON，也不看造句对错。间隔只看翻卡、选义和默写：选义或默写错了 → 1 天；翻卡不是认识 → 2 天；错题线索即使全对 → 2 天；新词全对 → 4 天；旧词全对 → 7 天。
+
+## 造句批改（下一轮 JSON）
+
+批改发生在结果提交之后。助手读这张结果里每个带 `senTyped` 的词，把批改写进**下一轮**的轮次 JSON。本轮页面不打分。
+
+轮次可以多一个可选数组 `feedback`。没有这个字段的旧轮次完全合法。
+
+```json
+{
+  "v": 1,
+  "roundId": "r-20261208-1",
+  "created": "2026-12-08",
+  "feedback": [
+    {
+      "id": "ebenfalls",
+      "de": "ebenfalls",
+      "zh": "我也住在亚琛。",
+      "typed": "Ich wohne ebenfalls in Aachen",
+      "verdict": "ok",
+      "fix": "Ich wohne ebenfalls in Aachen.",
+      "why": "句子是对的。ebenfalls 放在动词后面，动词仍然第二位。"
+    },
+    {
+      "id": "trotzdem",
+      "de": "trotzdem",
+      "zh": "下雨了，我还是去跑步。",
+      "typed": "Obwohl es regnet, gehe ich joggen.",
+      "verdict": "alt",
+      "fix": "Es regnet. Trotzdem gehe ich joggen.",
+      "why": "这句话语法是对的，但用的是 obwohl，不是 trotzdem。trotzdem 是副词，放句首时动词紧跟第二位。"
+    },
+    {
+      "id": "verschicken",
+      "de": "verschicken",
+      "typed": "Ich habe gestern mein Freund ein Paket verschickt.",
+      "verdict": "partial",
+      "fix": "Ich habe gestern meinem Freund ein Paket verschickt.",
+      "why": "时态和 verschickt 都对。mein Freund 要改成三格 meinem Freund，因为是「寄给谁」。"
+    },
+    {
+      "id": "nicht",
+      "de": "nicht",
+      "typed": "Ich gehe nicht heute zur Uni.",
+      "verdict": "wrong",
+      "fix": "Ich gehe heute nicht zur Uni.",
+      "why": "nicht 贴在 heute 前面，意思变成「不是今天去」。整句否定时，heute 在前，nicht 放在 zur Uni 前面。"
+    }
+  ],
+  "items": []
+}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `id` | 是 | 上一轮那个词的 id |
+| `de` | 是 | 词条，给批改页做标题 |
+| `zh` | 否 | 当时的中文题目。不写就省略 |
+| `typed` | 是 | 学生提交的句子，用结果里的 `senTyped`。可以是空字符串 |
+| `verdict` | 是 | `ok` 对、`alt` 对但用法不同、`partial` 部分对、`wrong` 不对 |
+| `fix` | 是 | 改后的句子。`ok` 时可以只补标点，不要留空 |
+| `why` | 是 | 中文说明，可以好几句 |
+
+同一个对象也可以挂在某个词上，字段名是 `fb`（不是 `feedback`）。页面只在学生写完这句、看到参考答案之后才显示 `fb`，避免把改写提前漏出来。
+
+```json
+"fb": {
+  "id": "ebenfalls",
+  "de": "ebenfalls",
+  "typed": "Ich wohne ebenfalls in Aachen",
+  "verdict": "ok",
+  "fix": "Ich wohne ebenfalls in Aachen.",
+  "why": "句子是对的。只差一个句号，意思没有问题。"
+}
+```
+
+四种 `verdict` 各一条的样例在 `test/fixtures/sentence-feedback.json`。
 
 ## 轮次 JSON（Issue → 网页，schema v1）
 
-新开一个 **open** 议题：标题 `复习轮次 <roundId>`，标签 `round`，正文一个 json 代码块。发布新轮次时关掉上一张 `round` 议题。网页读的是最新一张打开的 `round` 议题。
+新开一个 **open** 议题：标题 `复习轮次 <roundId>`，标签 `round`，正文一个 json 代码块。发布新轮次时关掉上一张 `round` 议题。网页读的是最新一张打开的 `round` 议题。上一轮造句批改是可选的顶层 `feedback`，不写也能过校验，格式见上一节。
 
 ```json
 {
@@ -93,7 +169,8 @@
 | `why` | 是 | 为什么选进这一轮。开始页能看到，做题时不展示 |
 | `mc` | 是 | `{ q, options, ans, why }`。`options` 至少 2 条，`ans` 是正确选项下标 |
 | `sp` | 是 | `{ prompt, answers, note, alts?, altMsg? }`。`answers[0]` 是要展示的标准写法。`alts` 是也算对的别的写法 |
-| `sen` | 否 | `{ zh, ref, points }`。没有这个字段的词不进造句 |
+| `sen` | 否 | `{ zh, ref, points }`。没有这个字段的词不进造句。这是题目，不是批改 |
+| `fb` | 否 | 上一轮这句的批改，形状和 `feedback[]` 的一项相同。学生提交本句之后才显示 |
 
 题目里如果 `mc.q` 含有「写法」，页面不显示德语词头，避免把答案漏在题干上（例如 `das Paket`）。`sp.prompt` 里如果有 `____`，默写页只显示这句填空，不另显示中文义。
 
