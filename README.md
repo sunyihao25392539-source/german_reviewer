@@ -47,11 +47,6 @@ npm test
 2. **直接用 main 分支根目录**  
    同一页 Source 选 **Deploy from a branch**，Branch 选 `main`，文件夹选 `/ (root)`，保存。
 
-两种不要一起开。当前这个 token 改不了仓库的 Pages 设置，需要你自己点一次。
+两种不要一起开。当前 Source 是 GitHub Actions：推到 `main` 会跑「Deploy GitHub Pages」。
 
-另外请在 Issues → Labels 里建两个标签（接口没有创建标签的权限）：
-
-- `result`：复习结果回传
-- `round`：一轮复习题目
-
-没有 `result` 标签时，预填链接里的标签会被 GitHub 忽略，指派触发不到「德语复习结果回传」。
+议题标签 `result`（复习结果回传）和 `round`（一轮复习题目）已经建好。没有 `result` 时，预填链接里的标签会被 GitHub 忽略，指派触发不到「德语复习结果回传」。
