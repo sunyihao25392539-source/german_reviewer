@@ -15,16 +15,16 @@ import * as quiz from '../core/quiz.js';
 import { render, renderLoading } from './render.js';
 
 const REASON = {
-  offline: '网络不可用，已改用本机记录或内置第一轮。',
-  'rate-limit': 'GitHub 接口速率受限，已改用本机记录或内置第一轮。',
+  offline: '网络不可用，已改用本机缓存或上次进度。',
+  'rate-limit': 'GitHub 接口速率受限，已改用本机缓存或上次进度。',
   invalid: '最新的 round 议题格式无法识别，已改用内置第一轮。',
   empty: '仓库里没有打开的 round 议题，这一轮用内置第一轮。',
-  http: '暂时读不到在线轮次，已改用本机记录或内置第一轮。',
+  http: '暂时读不到在线轮次，已改用本机缓存或上次进度。',
 };
 
 const root = document.querySelector('#app');
 const storage = createLocalStorageAdapter(globalThis.localStorage);
-const sync = createGitHubSync();
+const sync = createGitHubSync({ storage });
 
 let round = builtinRound;
 let state = quiz.initialState(round);
@@ -204,7 +204,7 @@ function onSubmitClick() {
 
 async function onCopy() {
   const sub = prepareSubmission(round, state, localISODate());
-  const text = submissionClipboard(sub.title, sub.body);
+  const text = submissionClipboard(sub);
   let ok = false;
   try {
     await navigator.clipboard.writeText(text);
@@ -404,12 +404,13 @@ async function boot() {
     const wrap = readProgress(storage, remote.round.roundId);
     const snap = savedRound(wrap);
     const mid = !!(wrap && wrap.state && wrap.state.stage && wrap.state.stage !== 'intro');
+    const note = remote.via === 'cache' ? remote.reason : '';
     if (mid && snap) {
       const next = quiz.hydrate(snap, wrap.state);
-      adopt(snap, next, remote.label, '', next.stage !== 'intro');
+      adopt(snap, next, remote.label, note, next.stage !== 'intro');
     } else {
       const next = wrap ? quiz.hydrate(remote.round, wrap.state) : quiz.initialState(remote.round);
-      adopt(remote.round, next, remote.label, '', next.stage !== 'intro');
+      adopt(remote.round, next, remote.label, note, next.stage !== 'intro');
     }
   } else if (savedValid) {
     const next = quiz.hydrate(savedValid, saved.state);

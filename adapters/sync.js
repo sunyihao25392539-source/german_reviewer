@@ -2,7 +2,8 @@
 // can replace loadLatestRound with a cloud function that returns a round.
 
 import { buildResultDocument, fenceJson } from '../core/result.js';
-import { extractJsonBlocks, validateRound } from '../core/round.js';
+import { assembleRound, extractJsonBlocks, validateRound } from '../core/round.js';
+import { readLastRoundCache, readRoundCache, writeRoundCache } from './storage.js';
 
 export const DEFAULT_OWNER = 'sunyihao25392539-source';
 export const DEFAULT_REPO = 'german_reviewer';
@@ -11,6 +12,15 @@ export const MAX_ISSUE_URL = 7000;
 
 const SPELL_LIMITS = [Infinity, 120, 60, 24, 0];
 const SENTENCE_LIMITS = [Infinity, 240, 120, 60, 0];
+const SHRINK = [{ spellLimit: Infinity, sentenceLimit: Infinity }];
+for (const spellLimit of SPELL_LIMITS) {
+  if (spellLimit === Infinity) continue;
+  SHRINK.push({ spellLimit, sentenceLimit: Infinity });
+}
+for (const sentenceLimit of SENTENCE_LIMITS) {
+  if (sentenceLimit === Infinity) continue;
+  SHRINK.push({ spellLimit: 0, sentenceLimit });
+}
 
 export function buildGitHubIssueUrl({
   owner = DEFAULT_OWNER,
@@ -28,109 +38,239 @@ export function buildGitHubIssueUrl({
   return `https://github.com/${owner}/${repo}/issues/new?${params.toString()}`;
 }
 
+function issueFor(round, state, date, itemList, limits, partMeta, opts) {
+  const doc = buildResultDocument({ ...round, items: itemList }, state, date, limits);
+  let title = `复习结果 ${doc.roundId} ${doc.date}`;
+  if (partMeta) {
+    doc.part = partMeta.part;
+    doc.parts = partMeta.parts;
+    title += ` (${partMeta.part}/${partMeta.parts})`;
+  }
+  const body = fenceJson(doc);
+  const url = buildGitHubIssueUrl({
+    owner: opts.owner,
+    repo: opts.repo,
+    title,
+    body,
+    assignees: opts.assignee,
+  });
+  return { doc, title, body, url };
+}
+
+function bestFit(round, state, date, itemList, partMeta, opts, maxUrl) {
+  let last = null;
+  for (const limits of SHRINK) {
+    last = issueFor(round, state, date, itemList, limits, partMeta, opts);
+    if (last.url.length <= maxUrl) return last;
+  }
+  return last;
+}
+
 /**
- * Shrink the prefilled issue URL to MAX_ISSUE_URL.
- * Spelling text is shortened first. senTyped is shortened only after
- * spTyped has already been dropped and the URL is still too long.
+ * One prefilled issue when it fits. Otherwise several parts, each under the
+ * URL limit, plus a short blank-issue link for pasting by hand.
+ * Spelling text is shortened before senTyped. senTyped is shortened only
+ * inside a part that still does not fit.
  */
-export function prepareSubmission(round, state, date, opts = {}) {
-  const maxUrl = opts.maxUrl ?? MAX_ISSUE_URL;
-  const pack = (spellLimit, sentenceLimit) => {
-    const doc = buildResultDocument(round, state, date, { spellLimit, sentenceLimit });
-    const title = `复习结果 ${doc.roundId} ${doc.date}`;
-    const body = fenceJson(doc);
-    const url = buildGitHubIssueUrl({
+function finish(round, date, parts, opts) {
+  const first = parts[0];
+  const result = { ...first, parts };
+  if (parts.length > 1) {
+    const title = `复习结果 ${round.roundId} ${date}`;
+    const body =
+      `结果分成 ${parts.length} 段。请把复制的 json 按顺序贴上：第一段放在正文，其余每一段各发一条评论。不要改代码块。`;
+    result.blankUrl = buildGitHubIssueUrl({
       owner: opts.owner,
       repo: opts.repo,
       title,
       body,
       assignees: opts.assignee,
     });
-    return { doc, title, body, url };
-  };
-  let last = null;
-  for (const spellLimit of SPELL_LIMITS) {
-    last = pack(spellLimit, Infinity);
-    if (last.url.length <= maxUrl) return last;
   }
-  for (const sentenceLimit of SENTENCE_LIMITS) {
-    if (sentenceLimit === Infinity) continue;
-    last = pack(0, sentenceLimit);
-    if (last.url.length <= maxUrl) return last;
-  }
-  return last;
+  return result;
 }
 
-export function submissionClipboard(title, body) {
-  return `${title}\n\n${body}\n`;
+export function prepareSubmission(round, state, date, opts = {}) {
+  const maxUrl = opts.maxUrl ?? MAX_ISSUE_URL;
+  const full = buildResultDocument(round, state, date);
+  const byId = new Map(round.items.map((item) => [item.id, item]));
+  const items = full.items.map((item) => byId.get(item.id)).filter(Boolean);
+  const fullLimits = { spellLimit: Infinity, sentenceLimit: Infinity };
+  const singleFull = issueFor(round, state, date, items, fullLimits, null, opts);
+  if (singleFull.url.length <= maxUrl) return finish(round, date, [singleFull], opts);
+  for (const spellLimit of SPELL_LIMITS) {
+    if (spellLimit === Infinity) continue;
+    const shrunk = issueFor(round, state, date, items, { spellLimit, sentenceLimit: Infinity }, null, opts);
+    if (shrunk.url.length <= maxUrl) return finish(round, date, [shrunk], opts);
+  }
+
+  const probe = { part: 1, parts: 99 };
+  const chunks = [];
+  let batch = [];
+  for (const item of items) {
+    const trial = issueFor(round, state, date, [...batch, item], fullLimits, probe, opts);
+    if (trial.url.length <= maxUrl) {
+      batch = [...batch, item];
+      continue;
+    }
+    if (batch.length) chunks.push(batch);
+    batch = [item];
+  }
+  if (batch.length) chunks.push(batch);
+  const many = chunks.length > 1;
+  const parts = chunks.map((chunk, index) =>
+    bestFit(round, state, date, chunk, many ? { part: index + 1, parts: chunks.length } : null, opts, maxUrl),
+  );
+  return finish(round, date, parts, opts);
+}
+
+export function submissionClipboard(submission) {
+  const parts = submission && submission.parts && submission.parts.length ? submission.parts : [submission];
+  if (parts.length === 1) return `${parts[0].title}\n\n${parts[0].body}\n`;
+  const doc = parts[0].doc;
+  return [
+    `复习结果 ${doc.roundId} ${doc.date}`,
+    '',
+    `结果分成 ${parts.length} 段。请新建一个 Issue：标题用上面这一行，labels=result，assignees=${DEFAULT_ASSIGNEE}。`,
+    '第一段 json 放在正文，后面每一段各发一条评论。不要改代码块。',
+    '若每段都单独开了议题，也可以逐段提交，不必再贴评论。',
+    '',
+    ...parts.flatMap((part) => [part.body, '']),
+  ].join('\n');
+}
+
+function cacheHit(cached, reason) {
+  return {
+    ok: true,
+    round: cached.round,
+    label: `本机缓存 #${cached.number || '?'}`,
+    via: 'cache',
+    number: cached.number,
+    reason,
+  };
 }
 
 /**
- * @param {{owner?:string, repo?:string, fetchImpl?:typeof fetch, timeoutMs?:number}} [opts]
+ * @param {{owner?:string, repo?:string, fetchImpl?:typeof fetch, timeoutMs?:number, storage?:object}} [opts]
  */
 export function createGitHubSync(opts = {}) {
   const owner = opts.owner || DEFAULT_OWNER;
   const repo = opts.repo || DEFAULT_REPO;
   const doFetch = opts.fetchImpl || globalThis.fetch;
   const timeoutMs = opts.timeoutMs ?? 6000;
+  const storage = opts.storage || null;
+
+  async function fetchJson(url) {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    let res;
+    try {
+      res = await doFetch(url, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+    } catch {
+      return { ok: false, reason: 'offline' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (res.status === 403 || res.status === 429) {
+      const remaining = res.headers && res.headers.get ? res.headers.get('x-ratelimit-remaining') : null;
+      if (res.status === 429 || remaining === '0') return { ok: false, reason: 'rate-limit' };
+      return { ok: false, reason: 'http' };
+    }
+    if (!res.ok) return { ok: false, reason: 'http' };
+    try {
+      return { ok: true, data: await res.json() };
+    } catch {
+      return { ok: false, reason: 'invalid' };
+    }
+  }
+
+  function remember(issue, round) {
+    if (!storage) return;
+    writeRoundCache(storage, { number: issue.number, updatedAt: issue.updated_at || '', round });
+  }
+
+  function cachedRound(roundId) {
+    if (!storage || !roundId) return null;
+    return readRoundCache(storage, roundId);
+  }
 
   return {
     owner,
     repo,
     /**
      * Newest open issue labeled `round`.
-     * Resolves {ok:true, round, label, via, number} or {ok:false, reason}.
-     * reason is one of: offline, rate-limit, empty, invalid, http.
+     * One issues-list request. A second request loads comments only when
+     * the body says parts > 1 and the cached copy is stale.
+     * On network or rate-limit failure, returns the cached round when one exists.
      */
     async loadLatestRound() {
-      const url =
+      const listed = await fetchJson(
         `https://api.github.com/repos/${owner}/${repo}/issues` +
-        '?state=open&labels=round&sort=created&direction=desc&per_page=10';
-      let res;
-      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
-      try {
-        res = await doFetch(url, {
-          headers: { Accept: 'application/vnd.github+json' },
-          cache: 'no-store',
-          signal: ctrl ? ctrl.signal : undefined,
-        });
-      } catch {
-        return { ok: false, reason: 'offline' };
-      } finally {
-        if (timer) clearTimeout(timer);
+          '?state=open&labels=round&sort=created&direction=desc&per_page=10',
+      );
+      if (!listed.ok) {
+        const last = storage ? readLastRoundCache(storage) : null;
+        if (last) return cacheHit(last, listed.reason);
+        return listed;
       }
-      if (res.status === 403 || res.status === 429) {
-        const remaining = res.headers && res.headers.get ? res.headers.get('x-ratelimit-remaining') : null;
-        if (res.status === 429 || remaining === '0') return { ok: false, reason: 'rate-limit' };
-        return { ok: false, reason: 'http' };
-      }
-      if (!res.ok) return { ok: false, reason: 'http' };
-      let data;
-      try {
-        data = await res.json();
-      } catch {
-        return { ok: false, reason: 'invalid' };
-      }
-      if (!Array.isArray(data)) return { ok: false, reason: 'invalid' };
-      const issues = data.filter((issue) => issue && !issue.pull_request);
+      if (!Array.isArray(listed.data)) return { ok: false, reason: 'invalid' };
+      const issues = listed.data.filter((issue) => issue && !issue.pull_request);
       if (!issues.length) return { ok: false, reason: 'empty' };
       issues.sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0));
       const newest = issues[0];
       const blocks = extractJsonBlocks(newest.body || '');
-      for (const block of blocks) {
-        const checked = validateRound(block);
-        if (checked.ok) {
+      const multipart = blocks.find(
+        (block) => block && block.v === 1 && Number.isInteger(block.parts) && block.parts > 1,
+      );
+      if (!multipart) {
+        for (const block of blocks) {
+          const checked = validateRound(block);
+          if (!checked.ok) continue;
+          const round = { ...checked.round };
+          delete round.parts;
+          remember(newest, round);
           return {
             ok: true,
-            round: checked.round,
+            round,
             label: `GitHub #${newest.number}`,
             via: 'github',
             number: newest.number,
           };
         }
+        return { ok: false, reason: 'invalid' };
       }
-      return { ok: false, reason: 'invalid' };
+      const cached = cachedRound(multipart.roundId);
+      if (cached && cached.number === newest.number && cached.updatedAt === (newest.updated_at || '')) {
+        return {
+          ok: true,
+          round: cached.round,
+          label: `GitHub #${newest.number}`,
+          via: 'github',
+          number: newest.number,
+        };
+      }
+      const comments = await fetchJson(
+        `https://api.github.com/repos/${owner}/${repo}/issues/${newest.number}/comments?per_page=100`,
+      );
+      if (!comments.ok) {
+        if (cached && cached.round.roundId === multipart.roundId) return cacheHit(cached, comments.reason);
+        return { ok: false, reason: comments.reason };
+      }
+      if (!Array.isArray(comments.data)) return { ok: false, reason: 'invalid' };
+      const assembled = assembleRound(newest.body || '', comments.data);
+      if (!assembled.ok) return { ok: false, reason: 'invalid' };
+      remember(newest, assembled.round);
+      return {
+        ok: true,
+        round: assembled.round,
+        label: `GitHub #${newest.number}`,
+        via: 'github',
+        number: newest.number,
+      };
     },
   };
 }

@@ -84,28 +84,46 @@ function shell(ctx, ...body) {
 
 function footer(ctx) {
   const sub = ctx.submission;
+  const parts = sub && sub.parts && sub.parts.length ? sub.parts : [];
+  const many = parts.length > 1;
   return h(
     'div',
     { class: 'footer-actions' },
     h(
       'div',
       { class: 'actions' },
-      sub
+      ...parts.map((part) =>
+        h('a', {
+          class: 'btn btn-primary',
+          href: part.url,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          dataset: { action: 'submit', testid: 'submit' },
+          text: many ? `提交结果 ${part.doc.part}/${part.doc.parts}` : '提交结果',
+        }),
+      ),
+      many && sub.blankUrl
         ? h('a', {
-            class: 'btn btn-primary',
-            href: sub.url,
+            class: 'btn',
+            href: sub.blankUrl,
             target: '_blank',
             rel: 'noopener noreferrer',
-            dataset: { action: 'submit', testid: 'submit' },
-            text: '提交结果',
+            dataset: { action: 'submit', testid: 'blank-issue' },
+            text: '打开空白议题',
           })
         : null,
-      h('button', { class: 'btn', type: 'button', dataset: { action: 'copy', testid: 'copy' }, text: '复制结果' }),
+      h('button', { class: 'btn', type: 'button', dataset: { action: 'copy', testid: 'copy' }, text: many ? '复制全部结果' : '复制结果' }),
       h('button', { class: 'btn btn-ghost', type: 'button', dataset: { action: 'restart' }, text: '重新开始本轮' }),
       ctx.hasFeedback
         ? h('button', { class: 'btn btn-ghost', type: 'button', dataset: { action: 'feedback', testid: 'open-feedback' }, text: '上轮批改' })
         : null,
     ),
+    many
+      ? h('p', {
+          class: 'saved-line',
+          text: '结果较长，请按顺序提交每一段（标签和指派已填好）。也可以复制全部结果，打开空白议题后把第一段贴在正文，其余每段一条评论。',
+        })
+      : null,
     ctx.model.submitted
       ? h('p', { class: 'saved-line', dataset: { testid: 'submitted' }, text: '已在本机标记为已提交。需要的话可以再交一次。' })
       : h('p', { class: 'saved-line', text: '每答一题都会写进这台浏览器，下次打开从这里继续。' }),

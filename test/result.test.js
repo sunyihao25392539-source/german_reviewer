@@ -85,7 +85,7 @@ test('spelling is truncated before any sentence text', () => {
   assert.equal(sub.doc.items.some((item) => item.sen), false);
 });
 
-test('prefilled issue URL stays under 7000 chars and round-trips the json', () => {
+test('a result that cannot fit one URL splits into labeled parts', () => {
   const round = builtinRound;
   const state = driveAll(round);
   for (const item of round.items) {
@@ -96,20 +96,23 @@ test('prefilled issue URL stays under 7000 chars and round-trips the json', () =
     }
   }
   const sub = prepareSubmission(round, state, '2026-12-06');
-  assert.ok(sub.url.length <= MAX_ISSUE_URL, `url length ${sub.url.length}`);
-  assert.equal(sub.doc.cut, true);
-  const url = new URL(sub.url);
-  assert.equal(url.origin + url.pathname, 'https://github.com/sunyihao25392539-source/german_reviewer/issues/new');
-  assert.equal(url.searchParams.get('labels'), 'result');
-  assert.equal(url.searchParams.get('assignees'), 'sunyihao25392539-source');
-  assert.equal(url.searchParams.get('title'), '复习结果 r-20261201-1 2026-12-06');
-  const body = url.searchParams.get('body');
-  const fenced = body.match(/```json\n([\s\S]*?)\n```/);
-  assert.ok(fenced);
-  const parsed = JSON.parse(fenced[1]);
-  assert.equal(parsed.v, 1);
-  assert.equal(parsed.cut, true);
-  assert.ok(parsed.items.some((item) => item.senTyped == null || item.senTyped.endsWith('…')));
+  assert.ok(sub.parts.length > 1);
+  const ids = [];
+  for (const part of sub.parts) {
+    assert.ok(part.url.length <= MAX_ISSUE_URL, `url length ${part.url.length}`);
+    const url = new URL(part.url);
+    assert.equal(url.searchParams.get('labels'), 'result');
+    assert.equal(url.searchParams.get('assignees'), 'sunyihao25392539-source');
+    const body = url.searchParams.get('body');
+    const parsed = JSON.parse(body.match(/```json\n([\s\S]*?)\n```/)[1]);
+    assert.equal(parsed.v, 1);
+    assert.equal(parsed.parts, sub.parts.length);
+    ids.push(...parsed.items.map((item) => item.id));
+  }
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.length, round.items.length);
+  assert.match(sub.blankUrl, /labels=result/);
+  assert.doesNotMatch(sub.blankUrl, /我写了一句很长的中文句子/);
 });
 
 test('a normal submission does not set cut', () => {

@@ -96,6 +96,101 @@ function validateFeedbackEntry(entry, path) {
   return errors;
 }
 
+export const MAX_PART_CHARS = 60000;
+
+function fenced(obj) {
+  return '```json\n' + JSON.stringify(obj) + '\n```';
+}
+
+/**
+ * Split a round into an issue body plus comment bodies.
+ * One part when the fenced JSON fits. Otherwise part 1 is the body
+ * (meta, feedback, first items, parts count) and each later comment is
+ * {"part":n,"items":[...]}.
+ */
+export function splitRound(round, opts = {}) {
+  const maxChars = opts.maxChars ?? MAX_PART_CHARS;
+  const head = { v: 1, roundId: round.roundId, created: round.created };
+  if (Array.isArray(round.feedback) && round.feedback.length) head.feedback = round.feedback;
+  const items = Array.isArray(round.items) ? round.items : [];
+  if (fenced({ ...head, items }).length <= maxChars) {
+    return { parts: 1, body: fenced({ ...head, items }), comments: [] };
+  }
+  const trial = (batch, partIndex, partCount) => {
+    if (partIndex === 1) return fenced({ ...head, parts: partCount, items: batch });
+    return fenced({ part: partIndex, items: batch });
+  };
+  const chunks = [];
+  let batch = [];
+  for (const item of items) {
+    const partIndex = chunks.length + 1;
+    const next = trial([...batch, item], partIndex, 99);
+    if (next.length <= maxChars) {
+      batch = [...batch, item];
+      continue;
+    }
+    if (!batch.length) return { parts: 0, body: '', comments: [], error: 'item-too-big' };
+    chunks.push(batch);
+    const alone = trial([item], chunks.length + 1, 99);
+    if (alone.length > maxChars) return { parts: 0, body: '', comments: [], error: 'item-too-big' };
+    batch = [item];
+  }
+  if (batch.length) chunks.push(batch);
+  const partCount = chunks.length;
+  const body = trial(chunks[0], 1, partCount);
+  const comments = chunks.slice(1).map((chunk, index) => trial(chunk, index + 2, partCount));
+  if (body.length > maxChars || comments.some((comment) => comment.length > maxChars)) {
+    return { parts: 0, body: '', comments: [], error: 'part-too-big' };
+  }
+  return { parts: partCount, body, comments };
+}
+
+/**
+ * Join a round issue body and its comments. A body with no `parts`, or
+ * `parts: 1`, is the whole round and comments are ignored.
+ */
+export function assembleRound(bodyText, comments) {
+  const blocks = extractJsonBlocks(bodyText || '');
+  const header = blocks.find((block) => block && block.v === 1 && typeof block.roundId === 'string' && block.roundId.trim());
+  if (!header) return { ok: false, errors: ['body'] };
+  const partCount = header.parts == null ? 1 : header.parts;
+  if (partCount === 1) {
+    const copy = { ...header };
+    delete copy.parts;
+    return validateRound(copy);
+  }
+  if (!Number.isInteger(partCount) || partCount < 2 || partCount > 100) {
+    return { ok: false, errors: ['parts'] };
+  }
+  const errors = [];
+  const chunks = new Map();
+  if (!Array.isArray(header.items)) errors.push('part:1');
+  else chunks.set(1, header.items);
+  const list = Array.isArray(comments) ? comments : [];
+  for (const comment of list) {
+    const text = typeof comment === 'string' ? comment : comment && comment.body ? comment.body : '';
+    for (const block of extractJsonBlocks(text)) {
+      if (!block || !Number.isInteger(block.part)) continue;
+      if (block.part < 2 || block.part > partCount) continue;
+      if (!Array.isArray(block.items)) {
+        errors.push(`part:${block.part}`);
+        continue;
+      }
+      if (chunks.has(block.part)) errors.push(`part:${block.part}.dup`);
+      else chunks.set(block.part, block.items);
+    }
+  }
+  const items = [];
+  for (let n = 1; n <= partCount; n += 1) {
+    if (!chunks.has(n)) errors.push(`part:${n}`);
+    else items.push(...chunks.get(n));
+  }
+  if (errors.length) return { ok: false, errors };
+  const round = { ...header, items };
+  delete round.parts;
+  return validateRound(round);
+}
+
 /** @returns {{ok:true, round:object, errors:string[]}|{ok:false, errors:string[]}} */
 export function validateRound(data) {
   const errors = [];

@@ -2,9 +2,14 @@
 // behind the same getItem / setItem / removeItem methods.
 
 export const LAST_KEY = 'german-review:last';
+export const ROUND_CACHE_LAST = 'german-review:round-cache';
 
 export function progressKey(roundId) {
   return `german-review:progress:${encodeURIComponent(roundId)}`;
+}
+
+export function roundCacheKey(roundId) {
+  return `german-review:round:${encodeURIComponent(roundId)}`;
 }
 
 export function createMemoryStorage(initial) {
@@ -63,6 +68,37 @@ export function readProgress(storage, roundId) {
   } catch {
     return null;
   }
+}
+
+export function readRoundCache(storage, roundId) {
+  const raw = storage.getItem(roundCacheKey(roundId));
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw);
+    if (!data || data.v !== 1 || !data.round || data.round.roundId !== roundId) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function writeRoundCache(storage, record) {
+  if (!record || !record.round || !record.round.roundId) return false;
+  const payload = {
+    v: 1,
+    number: record.number ?? null,
+    updatedAt: record.updatedAt || '',
+    round: record.round,
+  };
+  const ok = storage.setItem(roundCacheKey(record.round.roundId), JSON.stringify(payload));
+  if (ok) storage.setItem(ROUND_CACHE_LAST, record.round.roundId);
+  return ok;
+}
+
+export function readLastRoundCache(storage) {
+  const roundId = storage.getItem(ROUND_CACHE_LAST);
+  if (!roundId) return null;
+  return readRoundCache(storage, roundId);
 }
 
 export function writeProgress(storage, round, state) {

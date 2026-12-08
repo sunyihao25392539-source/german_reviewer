@@ -65,7 +65,9 @@ loadLatestRound(): Promise<
 prepareSubmission(round, state, date) => { doc, title, body, url }
 ```
 
-`url` 最长约 7000 字符。先缩短 `spTyped`，仍超长才缩短 `senTyped`，并在文档上标 `cut: true`。结果里不写 `sen`。JSON 本身由 `core/result.js` 的 `buildResultDocument` 生成，适配器不改字段含义。
+`url` 最长约 7000 字符。先尝试一整份；拼写太长就先缩短 `spTyped`。整份仍然放不下时，拆成多段，每段带 `part` / `parts`，并给出一张只写说明的空白议题链接。一段之内仍是先缩短 `spTyped`，最后才缩短 `senTyped`。结果里不写 `sen`。JSON 本身由 `core/result.js` 的 `buildResultDocument` 生成，适配器不改字段含义。
+
+读轮次：先请求打开的 `round` 议题列表（1 次）。正文里 `parts > 1` 时再请求该议题的评论（1 次，`per_page=100`）。同一 `number` + `updated_at` 已在本地缓存时，不再请求评论。列表或评论失败时，用 `german-review:round:<roundId>` 里的缓存。
 
 微信端以后把 `loadLatestRound` 换成云函数拉轮次，把 `prepareSubmission` 换成云函数收结果即可。评分和流程不用动。
 
