@@ -22,20 +22,36 @@ for (const sentenceLimit of SENTENCE_LIMITS) {
   SHRINK.push({ spellLimit: 0, sentenceLimit });
 }
 
+export function resolveTarget(opts = {}) {
+  const owner = opts.owner || DEFAULT_OWNER;
+  const repo = opts.repo || DEFAULT_REPO;
+  const assignee = opts.assignee || owner || DEFAULT_ASSIGNEE;
+  return { owner, repo, assignee, token: opts.token || '' };
+}
+
 export function buildGitHubIssueUrl({
   owner = DEFAULT_OWNER,
   repo = DEFAULT_REPO,
   title,
   body,
   labels = 'result',
-  assignees = DEFAULT_ASSIGNEE,
+  assignees,
 }) {
   const params = new URLSearchParams();
   params.set('title', title);
   params.set('labels', labels);
-  params.set('assignees', assignees);
+  params.set('assignees', assignees || owner || DEFAULT_ASSIGNEE);
   params.set('body', body);
   return `https://github.com/${owner}/${repo}/issues/new?${params.toString()}`;
+}
+
+export function githubRequestHeaders(token) {
+  const headers = { Accept: 'application/vnd.github+json' };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+    headers['X-GitHub-Api-Version'] = '2022-11-28';
+  }
+  return headers;
 }
 
 function issueFor(round, state, date, itemList, limits, partMeta, opts) {
@@ -47,12 +63,13 @@ function issueFor(round, state, date, itemList, limits, partMeta, opts) {
     title += ` (${partMeta.part}/${partMeta.parts})`;
   }
   const body = fenceJson(doc);
+  const target = resolveTarget(opts);
   const url = buildGitHubIssueUrl({
-    owner: opts.owner,
-    repo: opts.repo,
+    owner: target.owner,
+    repo: target.repo,
     title,
     body,
-    assignees: opts.assignee,
+    assignees: target.assignee,
   });
   return { doc, title, body, url };
 }
@@ -79,12 +96,13 @@ function finish(round, date, parts, opts) {
     const title = `复习结果 ${round.roundId} ${date}`;
     const body =
       `结果分成 ${parts.length} 段。请把复制的 json 按顺序贴上：第一段放在正文，其余每一段各发一条评论。不要改代码块。`;
+    const target = resolveTarget(opts);
     result.blankUrl = buildGitHubIssueUrl({
-      owner: opts.owner,
-      repo: opts.repo,
+      owner: target.owner,
+      repo: target.repo,
       title,
       body,
-      assignees: opts.assignee,
+      assignees: target.assignee,
     });
   }
   return result;
@@ -124,14 +142,15 @@ export function prepareSubmission(round, state, date, opts = {}) {
   return finish(round, date, parts, opts);
 }
 
-export function submissionClipboard(submission) {
+export function submissionClipboard(submission, opts = {}) {
   const parts = submission && submission.parts && submission.parts.length ? submission.parts : [submission];
   if (parts.length === 1) return `${parts[0].title}\n\n${parts[0].body}\n`;
   const doc = parts[0].doc;
+  const assignee = resolveTarget(opts).assignee;
   return [
     `复习结果 ${doc.roundId} ${doc.date}`,
     '',
-    `结果分成 ${parts.length} 段。请新建一个 Issue：标题用上面这一行，labels=result，assignees=${DEFAULT_ASSIGNEE}。`,
+    `结果分成 ${parts.length} 段。请新建一个 Issue：标题用上面这一行，labels=result，assignees=${assignee}。`,
     '第一段 json 放在正文，后面每一段各发一条评论。不要改代码块。',
     '若每段都单独开了议题，也可以逐段提交，不必再贴评论。',
     '',
@@ -150,42 +169,127 @@ function cacheHit(cached, reason) {
   };
 }
 
+async function githubFetch(doFetch, url, { token, timeoutMs, method, body } = {}) {
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs ?? 6000) : null;
+  let res;
+  try {
+    res = await doFetch(url, {
+      method: method || 'GET',
+      headers: {
+        ...githubRequestHeaders(token),
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      cache: 'no-store',
+      signal: ctrl ? ctrl.signal : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    return { ok: false, reason: 'offline' };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  if (res.status === 401) return { ok: false, reason: 'auth', status: 401 };
+  if (res.status === 404) return { ok: false, reason: 'missing', status: 404 };
+  if (res.status === 403 || res.status === 429) {
+    const remaining = res.headers && res.headers.get ? res.headers.get('x-ratelimit-remaining') : null;
+    if (res.status === 429 || remaining === '0') return { ok: false, reason: 'rate-limit', status: res.status };
+    return { ok: false, reason: 'forbidden', status: 403 };
+  }
+  if (!res.ok) return { ok: false, reason: 'http', status: res.status };
+  if (res.status === 204) return { ok: true, data: null, status: 204 };
+  try {
+    return { ok: true, data: await res.json(), status: res.status };
+  } catch {
+    return { ok: false, reason: 'invalid', status: res.status };
+  }
+}
+
 /**
- * @param {{owner?:string, repo?:string, fetchImpl?:typeof fetch, timeoutMs?:number, storage?:object}} [opts]
+ * Check that the configured repo exists and that Issues can be listed.
+ * Does not create or modify anything.
+ */
+export async function testGitHubConnection(opts = {}) {
+  const target = resolveTarget(opts);
+  const doFetch = opts.fetchImpl || globalThis.fetch;
+  const timeoutMs = opts.timeoutMs ?? 8000;
+  const repoRes = await githubFetch(
+    doFetch,
+    `https://api.github.com/repos/${target.owner}/${target.repo}`,
+    { token: target.token, timeoutMs },
+  );
+  if (!repoRes.ok) return { ...repoRes, owner: target.owner, repo: target.repo };
+  const repoInfo = repoRes.data || {};
+  if (repoInfo.has_issues === false) {
+    return {
+      ok: false,
+      reason: 'issues-disabled',
+      owner: target.owner,
+      repo: target.repo,
+      private: !!repoInfo.private,
+    };
+  }
+  const issuesRes = await githubFetch(
+    doFetch,
+    `https://api.github.com/repos/${target.owner}/${target.repo}/issues?state=open&per_page=1`,
+    { token: target.token, timeoutMs },
+  );
+  if (!issuesRes.ok) return { ...issuesRes, owner: target.owner, repo: target.repo };
+  const permissions = repoInfo.permissions || {};
+  return {
+    ok: true,
+    owner: target.owner,
+    repo: target.repo,
+    private: !!repoInfo.private,
+    canPush: permissions.push === true || permissions.admin === true,
+    openIssuesSample: Array.isArray(issuesRes.data) ? issuesRes.data.length : 0,
+    authenticated: !!target.token,
+  };
+}
+
+export async function createResultIssues(submission, opts = {}) {
+  const target = resolveTarget(opts);
+  if (!target.token) return { ok: false, reason: 'auth' };
+  const doFetch = opts.fetchImpl || globalThis.fetch;
+  const timeoutMs = opts.timeoutMs ?? 12000;
+  const parts = submission && submission.parts && submission.parts.length ? submission.parts : [submission];
+  const created = [];
+  for (const part of parts) {
+    const posted = await githubFetch(doFetch, `https://api.github.com/repos/${target.owner}/${target.repo}/issues`, {
+      token: target.token,
+      timeoutMs,
+      method: 'POST',
+      body: {
+        title: part.title,
+        body: part.body,
+        labels: ['result'],
+        assignees: [target.assignee],
+      },
+    });
+    if (!posted.ok) return { ok: false, reason: posted.reason, created };
+    created.push({
+      number: posted.data && posted.data.number,
+      url: (posted.data && posted.data.html_url) || '',
+      title: part.title,
+    });
+  }
+  return { ok: true, issues: created };
+}
+
+/**
+ * @param {{owner?:string, repo?:string, token?:string, fetchImpl?:typeof fetch, timeoutMs?:number, storage?:object}} [opts]
  */
 export function createGitHubSync(opts = {}) {
-  const owner = opts.owner || DEFAULT_OWNER;
-  const repo = opts.repo || DEFAULT_REPO;
+  const target = resolveTarget(opts);
+  const owner = target.owner;
+  const repo = target.repo;
+  const token = target.token;
   const doFetch = opts.fetchImpl || globalThis.fetch;
   const timeoutMs = opts.timeoutMs ?? 6000;
   const storage = opts.storage || null;
 
   async function fetchJson(url) {
-    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
-    let res;
-    try {
-      res = await doFetch(url, {
-        headers: { Accept: 'application/vnd.github+json' },
-        cache: 'no-store',
-        signal: ctrl ? ctrl.signal : undefined,
-      });
-    } catch {
-      return { ok: false, reason: 'offline' };
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-    if (res.status === 403 || res.status === 429) {
-      const remaining = res.headers && res.headers.get ? res.headers.get('x-ratelimit-remaining') : null;
-      if (res.status === 429 || remaining === '0') return { ok: false, reason: 'rate-limit' };
-      return { ok: false, reason: 'http' };
-    }
-    if (!res.ok) return { ok: false, reason: 'http' };
-    try {
-      return { ok: true, data: await res.json() };
-    } catch {
-      return { ok: false, reason: 'invalid' };
-    }
+    return githubFetch(doFetch, url, { token, timeoutMs });
   }
 
   function remember(issue, round) {

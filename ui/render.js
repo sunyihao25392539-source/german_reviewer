@@ -1,5 +1,10 @@
 // DOM for the review page. It only paints the view model from core/quiz.js.
 
+import { h } from './dom.js';
+import { renderSettings, renderSubmitHelper, sessionChip } from './settings.js';
+
+export { h };
+
 const TAG = { error: '错题线索', new: '近期新词', old: '旧词' };
 const FLIP = { know: '认识', fuzzy: '模糊', unknown: '不认识' };
 const TITLES = {
@@ -11,25 +16,6 @@ const TITLES = {
   done: '本轮总结',
 };
 const UMLAUTS = ['ä', 'ö', 'ü', 'ß', 'Ä', 'Ö', 'Ü'];
-
-export function h(tag, props, ...children) {
-  const node = document.createElement(tag);
-  if (props) {
-    for (const [key, value] of Object.entries(props)) {
-      if (value == null || value === false) continue;
-      if (key === 'class') node.className = value;
-      else if (key === 'dataset') {
-        for (const [name, data] of Object.entries(value)) node.dataset[name] = data;
-      } else if (key === 'text') node.textContent = value;
-      else node.setAttribute(key, value === true ? '' : String(value));
-    }
-  }
-  for (const child of children.flat()) {
-    if (child == null || child === false) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return node;
-}
 
 function artClass(art) {
   return art === 'der' || art === 'die' || art === 'das' ? art : 'other';
@@ -61,7 +47,12 @@ function shell(ctx, ...body) {
   return h(
     'div',
     { class: 'app' },
-    h('p', { class: 'eyebrow', text: '词汇复习' }),
+    h(
+      'div',
+      { class: 'topbar' },
+      h('p', { class: 'eyebrow', text: '词汇复习' }),
+      ctx.session ? sessionChip(ctx.session) : null,
+    ),
     h('h1', { text: '德语词汇复习' }),
     h(
       'p',
@@ -117,6 +108,14 @@ function footer(ctx) {
       ctx.hasFeedback
         ? h('button', { class: 'btn btn-ghost', type: 'button', dataset: { action: 'feedback', testid: 'open-feedback' }, text: '上轮批改' })
         : null,
+      ctx.session && ctx.session.settings && ctx.session.settings.token
+        ? h('button', {
+            class: 'btn',
+            type: 'button',
+            dataset: { action: 'submit-api', testid: 'submit-api' },
+            text: ctx.submitting ? '正在提交…' : '用 Token 直接提交',
+          })
+        : null,
     ),
     many
       ? h('p', {
@@ -130,6 +129,7 @@ function footer(ctx) {
     ctx.manualCopy
       ? h('textarea', { class: 'field manual', readonly: true, text: ctx.manualCopy })
       : null,
+    renderSubmitHelper(ctx),
   );
 }
 
@@ -553,7 +553,9 @@ function renderDone(ctx) {
       'div',
       { class: 'callout' },
       h('strong', { text: '结果不会自动写进词库。' }),
-      '点「提交结果」会打开填好的 GitHub Issue（标签 result，并指派给你）。如果窗口被拦住，用「复制结果」。',
+      ctx.session && ctx.session.settings && ctx.session.settings.token
+        ? '点「提交结果」会打开填好的 GitHub Issue。也可以用 Token 直接提交到当前仓库。如果窗口被拦住，用「复制结果」。'
+        : '点「提交结果」会打开填好的 GitHub Issue（标签 result，并指派给仓库主人）。如果窗口被拦住，用「复制结果」。',
     ),
     h(
       'div',
@@ -601,10 +603,32 @@ function renderDone(ctx) {
   );
 }
 
+function renderEmptyRepo(ctx) {
+  const missing = ctx.emptyReason === 'missing' || ctx.emptyReason === 'auth' || ctx.emptyReason === 'forbidden';
+  return shell(
+    { ...ctx, heading: missing ? '读不到这个仓库' : '还没有复习轮次' },
+    h(
+      'div',
+      { class: 'callout' },
+      h('strong', { text: missing ? '现在还不能读取这个仓库的复习轮次。' : '这个仓库里还没有打开的 round 议题。' }),
+      missing
+        ? '请检查仓库名，或在设置里填写有权限的 Token。本页不会改用其他人的词表。'
+        : '请先让当前助手按初始化指令发布第一轮。本页不会改用其他人的词表。',
+    ),
+    h('button', {
+      class: 'btn btn-primary',
+      type: 'button',
+      dataset: { action: 'open-settings', testid: 'open-settings-empty' },
+      text: '打开设置并复制初始化指令',
+    }),
+  );
+}
+
 export function render(root, ctx) {
   const model = ctx.model;
   let view;
-  if (ctx.showFeedback) view = renderFeedback({ ...ctx, heading: '上轮造句批改' });
+  if (ctx.emptyRepo) view = renderEmptyRepo(ctx);
+  else if (ctx.showFeedback) view = renderFeedback({ ...ctx, heading: '上轮造句批改' });
   else if (model.stage === 'intro') view = renderIntro(ctx);
   else if (model.empty) {
     view = shell(
@@ -617,15 +641,34 @@ export function render(root, ctx) {
   else if (model.stage === 'spell') view = renderSpell(ctx);
   else if (model.stage === 'sentence') view = renderSentence(ctx);
   else view = renderDone(ctx);
-  root.replaceChildren(view);
+  const overlay = ctx.session ? renderSettings(ctx.session) : null;
+  root.replaceChildren(...[view, overlay].filter(Boolean));
   if (ctx.animateFlip && model.card && model.card.flipped) {
     const flipper = root.querySelector('.flipper');
     requestAnimationFrame(() => {
       requestAnimationFrame(() => flipper && flipper.classList.add('is-flipped'));
     });
   }
+  if (ctx.session && ctx.session.open) {
+    const focus = root.querySelector('#settings-repo');
+    if (focus && ctx.session.focusField) focus.focus();
+  }
 }
 
-export function renderLoading(root) {
-  root.replaceChildren(h('p', { class: 'loading', text: '正在读取最新轮次…' }));
+export function renderLoading(root, ctx) {
+  const session = ctx && ctx.session;
+  root.replaceChildren(
+    h(
+      'div',
+      { class: 'app' },
+      h(
+        'div',
+        { class: 'topbar' },
+        h('p', { class: 'eyebrow', text: '词汇复习' }),
+        session ? sessionChip(session) : null,
+      ),
+      h('p', { class: 'loading', text: '正在读取最新轮次…' }),
+    ),
+    ...(session ? [renderSettings(session)].filter(Boolean) : []),
+  );
 }

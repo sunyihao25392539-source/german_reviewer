@@ -11,4 +11,7 @@ test('adapters depend on core, and the UI is the only DOM layer', () => {
   assert.match(ui, /createLocalStorageAdapter/);
   assert.match(ui, /createGitHubSync/);
   assert.match(ui, /from '\.\.\/core\/quiz\.js'/);
+  const config = fs.readFileSync(new URL('../adapters/config.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(config, /\bdocument\b/);
+  assert.match(ui, /createScopedStorage/);
 });
