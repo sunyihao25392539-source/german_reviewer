@@ -29,7 +29,7 @@
 | --- | --- |
 | `title` | `复习结果 <roundId> <YYYY-MM-DD>` |
 | `labels` | `result` |
-| `assignees` | `sunyihao25392539-source` |
+| `assignees` | 当前仓库的 owner。默认仓库仍是 `sunyihao25392539-source` |
 | `body` | 一个 json 代码块，内容如下 |
 
 ```json
@@ -241,8 +241,12 @@ GitHub 限制：议题正文最多 65536 字符，每条评论也最多 65536 �
 
 ## 本地进度（不进 Issue）
 
+默认仓库 `sunyihao25392539-source/german_reviewer` 仍用原来的键，已有进度可以继续读：
+
 键：`german-review:progress:` + `encodeURIComponent(roundId)`  
 指针：`german-review:last` = 最近一次的 `roundId`
+
+其他仓库把同一套键放到 `german-review:repo:<owner>/<repo>:` 下面，避免互相覆盖。设置本身（助手、仓库、Token）存在 `german-review:settings`，Token 不进 URL。
 
 ```json
 {
@@ -270,4 +274,4 @@ GitHub 限制：议题正文最多 65536 字符，每条评论也最多 65536 �
 
 每答一题，以及默写/造句的草稿，都会立刻重写这份记录。词再多也按 `roundId` 存，做到第几题就从第几题继续。
 
-另外，最近一次从 GitHub 成功拼好的轮次缓存在 `german-review:round:<roundId>`，指针是 `german-review:round-cache`。内容是 `{v:1, number, updatedAt, round}`。这不是进度，只是接口失败时的词表备份。
+另外，最近一次从 GitHub 成功拼好的轮次缓存在 `german-review:round:<roundId>`，指针是 `german-review:round-cache`。内容是 `{v:1, number, updatedAt, round}`。这不是进度，只是接口失败时的词表备份。非默认仓库同样加 `repo:<owner>/<repo>:` 前缀。

@@ -12,8 +12,10 @@ core/scheduler.js   混排、造句选题、1/2/4/7 天建议
 core/grade.js       默写评分、变音符、冠词、逐字母 diff
 core/result.js      结果 JSON v1
 core/round.js       轮次 JSON v1 的解析和校验
-adapters/storage.js 存储接口 + localStorage
-adapters/sync.js    同步接口 + GitHub Issue
+adapters/storage.js 存储接口 + localStorage（非默认仓库按 owner/repo 加前缀）
+adapters/sync.js    同步接口 + GitHub Issue（owner/repo 与可选 Token 来自设置）
+adapters/config.js  助手、仓库、Token、URL 参数
+adapters/setup.js   初始化清单和可复制指令
 data/builtin-round.js
 ```
 
@@ -53,7 +55,7 @@ loadLatestRound(): Promise<
 >
 ```
 
-`createGitHubSync({ owner, repo, fetchImpl, timeoutMs })` 用公开的 REST，不带 token：
+`createGitHubSync({ owner, repo, token, fetchImpl, timeoutMs })` 读配置里的仓库。有 Token 时带上 `Authorization`；没有 Token 时仍走公开 REST：
 
 `GET /repos/{owner}/{repo}/issues?state=open&labels=round&sort=created&direction=desc`
 
@@ -138,7 +140,7 @@ presentFeedback(round)         // 上一轮 feedback；没有则是 []
 
 - 在线轮次读成功，且本机有同一 `roundId` 的未完成进度：用当时的轮次快照续上（题目中途被改也不会把人带到另一题）。
 - 在线失败：用 `german-review:last` 指向的快照。
-- 都没有：内置第一轮，从头开始。
+- 都没有：默认仓库用内置第一轮，从头开始。其他仓库若还没有 round 议题，显示等待第一轮，不套用别人的词表。
 
 「重新开始本轮」会清掉该 `roundId` 的进度。「提交结果」是一个真实链接（`target=_blank`），点击时把 `submitted` 写成 `true`。复制失败时，同一段文本会显示在页面上。
 

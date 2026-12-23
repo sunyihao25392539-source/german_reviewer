@@ -1,9 +1,26 @@
 // Wires the pure quiz core to the page: local progress and GitHub sync.
 
-import { createGitHubSync, prepareSubmission, submissionClipboard } from '../adapters/sync.js';
+import {
+  applyQueryOverrides,
+  isDefaultRepo,
+  parseRepoSlug,
+  readSettings,
+  repoSlug,
+  shareUrl,
+  writeSettings,
+} from '../adapters/config.js';
+import { gradeRequestMessage, parseIssueRef, setupPrompt } from '../adapters/setup.js';
+import {
+  createGitHubSync,
+  createResultIssues,
+  prepareSubmission,
+  submissionClipboard,
+  testGitHubConnection,
+} from '../adapters/sync.js';
 import {
   LAST_KEY,
   createLocalStorageAdapter,
+  createScopedStorage,
   progressKey,
   readProgress,
   writeProgress,
@@ -20,11 +37,53 @@ const REASON = {
   invalid: '最新的 round 议题格式无法识别，已改用内置第一轮。',
   empty: '仓库里没有打开的 round 议题，这一轮用内置第一轮。',
   http: '暂时读不到在线轮次，已改用本机缓存或上次进度。',
+  missing: '找不到这个仓库。若是私有仓库，请在设置里填写有权限的 Token。',
+  auth: 'Token 无效或已过期，暂时读不到在线轮次。',
+  forbidden: '当前 Token 没有读取这个仓库 Issues 的权限。',
+};
+
+let toastTimer = 0;
+
+function setToast(text) {
+  toast = text || '';
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = 0;
+  }
+  if (!toast) return;
+  toastTimer = setTimeout(() => {
+    toast = '';
+    toastTimer = 0;
+    paint();
+  }, 2800);
+}
+
+function syncAddressBar() {
+  if (!globalThis.history || !globalThis.location) return;
+  const url = new URL(globalThis.location.href);
+  url.searchParams.set('repo', repoSlug(settings));
+  url.searchParams.set('agent', settings.agent);
+  url.searchParams.delete('token');
+  globalThis.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+const CONNECT_REASON = {
+  offline: '网络不可用，没能连上 GitHub。',
+  'rate-limit': 'GitHub 接口速率受限，请稍后再试。',
+  auth: 'Token 无效或已过期。',
+  missing: '找不到这个仓库。若是私有仓库，请填写有权限的 Token。',
+  forbidden: '当前 Token 没有读取这个仓库 Issues 的权限。',
+  'issues-disabled': '这个仓库没有打开 Issues。',
+  http: 'GitHub 返回了错误，请检查仓库名和 Token。',
+  invalid: 'GitHub 返回的内容无法识别。',
 };
 
 const root = document.querySelector('#app');
-const storage = createLocalStorageAdapter(globalThis.localStorage);
-const sync = createGitHubSync({ storage });
+const rawStorage = createLocalStorageAdapter(globalThis.localStorage);
+
+let settings = readSettings(rawStorage);
+let storage = createScopedStorage(rawStorage, repoSlug(settings));
+let sync = createGitHubSync({ storage, owner: settings.owner, repo: settings.repo, token: settings.token });
 
 let round = builtinRound;
 let state = quiz.initialState(round);
@@ -38,15 +97,93 @@ let animateFlip = false;
 let animating = false;
 let drag = null;
 let saveOk = true;
+let emptyRepo = false;
+let emptyReason = '';
+let settingsOpen = false;
+let settingsDraft = draftFrom(settings);
+let settingsRepoError = '';
+let settingsStatus = null;
+let settingsTesting = false;
+let showToken = false;
+let settingsFocus = false;
+let submitting = false;
+let submittedIssues = [];
+let issueRef = '';
+let queryNote = '';
+
+function draftFrom(current) {
+  return {
+    agent: current.agent,
+    repoText: repoSlug(current),
+    owner: current.owner,
+    repo: current.repo,
+    token: current.token || '',
+  };
+}
+
+function targetOpts() {
+  return {
+    owner: settings.owner,
+    repo: settings.repo,
+    assignee: settings.owner,
+    token: settings.token,
+  };
+}
+
+function bindSession() {
+  storage = createScopedStorage(rawStorage, repoSlug(settings));
+  sync = createGitHubSync({
+    storage,
+    owner: settings.owner,
+    repo: settings.repo,
+    token: settings.token,
+  });
+}
+
+function sessionView() {
+  const promptSettings = {
+    ...settings,
+    agent: settingsDraft.agent,
+    owner: settingsDraft.owner || settings.owner,
+    repo: settingsDraft.repo || settings.repo,
+  };
+  return {
+    open: settingsOpen,
+    settings,
+    draft: settingsDraft,
+    repoError: settingsRepoError,
+    status: settingsStatus,
+    testing: settingsTesting,
+    showToken,
+    focusField: settingsFocus,
+    prompt: setupPrompt(promptSettings),
+  };
+}
+
+function submitHelpView() {
+  if (!state.submitted && !submittedIssues.length) return null;
+  if (settings.agent !== 'chatgpt-dot' && !submittedIssues.length) return null;
+  const slug = repoSlug(settings);
+  return {
+    title: settings.agent === 'chatgpt-dot' ? '发给 ChatGPT Dot' : '提交完成',
+    text:
+      settings.agent === 'chatgpt-dot'
+        ? '如果 Dot 没有自动看到这张结果，把下面这段话发给它。'
+        : '结果已经交到当前仓库。',
+    issues: submittedIssues,
+    issueRef,
+    slug,
+  };
+}
 
 function persist() {
   saveOk = writeProgress(storage, round, state);
-  if (!saveOk) toast = '这台浏览器没能写入进度。请尽快复制结果。';
+  if (!saveOk) setToast('这台浏览器没能写入进度。请尽快复制结果。');
 }
 
 function submission() {
-  if (state.stage === 'intro') return null;
-  return prepareSubmission(round, state, localISODate());
+  if (state.stage === 'intro' || emptyRepo) return null;
+  return prepareSubmission(round, state, localISODate(), targetOpts());
 }
 
 function feedbackEntries() {
@@ -59,7 +196,7 @@ function paint() {
   const entries = feedbackEntries();
   render(root, {
     model: quiz.present(round, state),
-    roundId: round.roundId,
+    roundId: emptyRepo ? '尚未发布' : round.roundId,
     sourceLabel,
     sourceNote,
     resumed,
@@ -71,7 +208,13 @@ function paint() {
     hasFeedback: entries.length > 0,
     feedback: quiz.presentFeedback(round),
     showFeedback: showFeedback || (state.stage === 'intro' && entries.length > 0),
+    session: sessionView(),
+    emptyRepo,
+    emptyReason,
+    submitting,
+    submitHelp: submitHelpView(),
   });
+  settingsFocus = false;
 }
 
 function onStart() {
@@ -198,13 +341,29 @@ function onCloseFeedback() {
 function onSubmitClick() {
   state = quiz.markSubmitted(state);
   persist();
-  const line = root.querySelector('.saved-line');
-  if (line) line.textContent = '已在本机标记为已提交。需要的话可以再交一次。';
+  paint();
 }
 
-async function onCopy() {
-  const sub = prepareSubmission(round, state, localISODate());
-  const text = submissionClipboard(sub);
+async function onSubmitApi() {
+  if (submitting) return;
+  const sub = prepareSubmission(round, state, localISODate(), targetOpts());
+  submitting = true;
+  paint();
+  const posted = await createResultIssues(sub, { ...targetOpts() });
+  submitting = false;
+  if (!posted.ok) {
+    setToast(CONNECT_REASON[posted.reason] || '没能直接提交，请改用「提交结果」打开 GitHub。');
+    paint();
+    return;
+  }
+  submittedIssues = posted.issues || [];
+  state = quiz.markSubmitted(state);
+  persist();
+  setToast(submittedIssues.length > 1 ? `已提交 ${submittedIssues.length} 张结果议题` : '已提交结果议题');
+  paint();
+}
+
+async function copyText(text, okToast) {
   let ok = false;
   try {
     await navigator.clipboard.writeText(text);
@@ -223,12 +382,138 @@ async function onCopy() {
   }
   if (ok) {
     manualCopy = '';
-    toast = '已复制结果';
+    setToast(okToast);
   } else {
     manualCopy = text;
-    toast = '没能自动复制，下面的文本可以手动复制';
+    setToast('没能自动复制，下面的文本可以手动复制');
   }
   paint();
+}
+
+async function onCopy() {
+  const sub = prepareSubmission(round, state, localISODate(), targetOpts());
+  await copyText(submissionClipboard(sub, targetOpts()), '已复制结果');
+}
+
+function syncDraftFromDom() {
+  const repoInput = root.querySelector('#settings-repo');
+  const tokenInput = root.querySelector('#settings-token');
+  const agentInput = root.querySelector('input[name="agent"]:checked');
+  if (repoInput) settingsDraft.repoText = repoInput.value;
+  if (tokenInput) settingsDraft.token = tokenInput.value;
+  if (agentInput) settingsDraft.agent = agentInput.value;
+  const parsed = parseRepoSlug(settingsDraft.repoText);
+  if (parsed.ok) {
+    settingsDraft.owner = parsed.owner;
+    settingsDraft.repo = parsed.repo;
+    settingsRepoError = '';
+  }
+}
+
+function onOpenSettings() {
+  settingsOpen = true;
+  settingsDraft = draftFrom(settings);
+  settingsRepoError = '';
+  settingsStatus = null;
+  settingsFocus = true;
+  paint();
+}
+
+function onCloseSettings() {
+  settingsOpen = false;
+  settingsFocus = false;
+  paint();
+}
+
+function readDraftSettings() {
+  syncDraftFromDom();
+  const parsed = parseRepoSlug(settingsDraft.repoText);
+  if (!parsed.ok) {
+    settingsRepoError = parsed.error;
+    return null;
+  }
+  settingsRepoError = '';
+  return {
+    v: 1,
+    agent: settingsDraft.agent === 'chatgpt-dot' ? 'chatgpt-dot' : 'grok-bot',
+    owner: parsed.owner,
+    repo: parsed.repo,
+    token: String(settingsDraft.token || '').trim(),
+  };
+}
+
+async function onSaveSettings() {
+  const next = readDraftSettings();
+  if (!next) {
+    paint();
+    return;
+  }
+  const saved = writeSettings(rawStorage, next);
+  if (!saved) {
+    settingsStatus = { ok: false, text: '这台浏览器没能保存设置。' };
+    paint();
+    return;
+  }
+  settings = saved;
+  settingsDraft = draftFrom(settings);
+  bindSession();
+  settingsOpen = false;
+  submittedIssues = [];
+  issueRef = '';
+  emptyRepo = false;
+  syncAddressBar();
+  setToast(`已切换到 ${repoSlug(settings)}`);
+  await boot();
+}
+
+async function onTestConnection() {
+  const next = readDraftSettings();
+  if (!next) {
+    settingsStatus = { ok: false, text: settingsRepoError };
+    paint();
+    return;
+  }
+  settingsTesting = true;
+  settingsStatus = { ok: true, text: '正在测试连接…' };
+  paint();
+  const result = await testGitHubConnection({
+    owner: next.owner,
+    repo: next.repo,
+    token: next.token,
+  });
+  settingsTesting = false;
+  if (!result.ok) {
+    settingsStatus = { ok: false, text: CONNECT_REASON[result.reason] || '连接失败。' };
+    paint();
+    return;
+  }
+  const bits = [`已连接到 ${result.owner}/${result.repo}，可以读取 Issues。`];
+  if (result.private) bits.push('这是私有仓库。');
+  if (result.authenticated && result.canPush) bits.push('当前 Token 可以写入。');
+  else if (result.authenticated) bits.push('当前 Token 能读，但可能不能写 Issues。');
+  else bits.push('未使用 Token，公开仓库可以读轮次。');
+  settingsStatus = { ok: true, text: bits.join('') };
+  paint();
+}
+
+async function onCopyShare() {
+  const next = readDraftSettings() || settings;
+  await copyText(shareUrl(next, globalThis.location), '已复制分享链接（不含 Token）');
+}
+
+async function onCopySetup() {
+  const next = readDraftSettings() || {
+    ...settings,
+    agent: settingsDraft.agent,
+  };
+  await copyText(setupPrompt(next), '已复制初始化指令');
+}
+
+async function onCopyGrade() {
+  const slug = repoSlug(settings);
+  const parsed = parseIssueRef(issueRef, slug);
+  const issues = submittedIssues.length ? submittedIssues : parsed ? [parsed] : [];
+  await copyText(gradeRequestMessage(settings, issues), '已复制批改请求');
 }
 
 function onSpeak() {
@@ -259,6 +544,7 @@ root.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     return;
   }
+  if (settingsOpen) return;
   if (animating || state.stage !== 'flip' || state.flipped) return;
   const card = e.target.closest('[data-testid="card"]');
   if (!card || !e.target.closest('.face-front')) return;
@@ -323,6 +609,10 @@ root.addEventListener('pointercancel', () => {
 });
 
 root.addEventListener('click', (e) => {
+  if (e.target.classList && e.target.classList.contains('settings-backdrop')) {
+    onCloseSettings();
+    return;
+  }
   const node = e.target.closest('[data-action]');
   if (!node || !root.contains(node)) return;
   const action = node.dataset.action;
@@ -342,13 +632,51 @@ root.addEventListener('click', (e) => {
   else if (action === 'speak') onSpeak();
   else if (action === 'umlaut') onInsert(node.dataset.char || '');
   else if (action === 'submit') onSubmitClick();
+  else if (action === 'submit-api') onSubmitApi();
+  else if (action === 'open-settings') onOpenSettings();
+  else if (action === 'close-settings') onCloseSettings();
+  else if (action === 'save-settings') onSaveSettings();
+  else if (action === 'test-connection') onTestConnection();
+  else if (action === 'copy-share') onCopyShare();
+  else if (action === 'copy-setup') onCopySetup();
+  else if (action === 'copy-grade') onCopyGrade();
+  else if (action === 'toggle-token') {
+    syncDraftFromDom();
+    showToken = !showToken;
+    paint();
+  } else if (action === 'clear-token') {
+    syncDraftFromDom();
+    settingsDraft.token = '';
+    paint();
+  }
 });
 
 root.addEventListener('input', (e) => {
   if (e.target.id === 'spell-input' || e.target.id === 'sentence-input') onType(e.target.value);
+  else if (e.target.dataset && e.target.dataset.field === 'repo') {
+    settingsDraft.repoText = e.target.value;
+    settingsRepoError = '';
+  } else if (e.target.dataset && e.target.dataset.field === 'token') {
+    settingsDraft.token = e.target.value;
+  } else if (e.target.dataset && e.target.dataset.field === 'issue-ref') {
+    issueRef = e.target.value;
+  }
+});
+
+root.addEventListener('change', (e) => {
+  if (e.target && e.target.name === 'agent') {
+    settingsDraft.agent = e.target.value;
+    paint();
+  }
 });
 
 root.addEventListener('keydown', (e) => {
+  if (settingsOpen && e.key === 'Escape') {
+    e.preventDefault();
+    onCloseSettings();
+    return;
+  }
+  if (settingsOpen) return;
   if (e.key === 'Enter' && e.target.id === 'spell-input') {
     e.preventDefault();
     if (state.verdict) onNext();
@@ -389,7 +717,9 @@ function savedRound(wrap) {
 }
 
 async function boot() {
-  renderLoading(root);
+  emptyRepo = false;
+  emptyReason = '';
+  renderLoading(root, { session: sessionView() });
   const lastId = storage.getItem(LAST_KEY);
   const saved = lastId ? readProgress(storage, lastId) : null;
   const savedValid = savedRound(saved);
@@ -400,6 +730,7 @@ async function boot() {
     remote = { ok: false, reason: 'offline' };
   }
 
+  const custom = !isDefaultRepo(settings);
   if (remote.ok) {
     const wrap = readProgress(storage, remote.round.roundId);
     const snap = savedRound(wrap);
@@ -414,14 +745,47 @@ async function boot() {
     }
   } else if (savedValid) {
     const next = quiz.hydrate(savedValid, saved.state);
-    const builtinLabel = savedValid.roundId === builtinRound.roundId && remote.reason === 'empty';
+    const builtinLabel = !custom && savedValid.roundId === builtinRound.roundId && remote.reason === 'empty';
     adopt(savedValid, next, builtinLabel ? '内置第一轮' : '本机保存的轮次', remote.reason, next.stage !== 'intro');
+  } else if (custom) {
+    emptyRepo = true;
+    emptyReason = remote.reason || 'empty';
+    adopt(builtinRound, quiz.initialState(builtinRound), '等待第一轮', remote.reason === 'empty' ? '' : remote.reason, false);
+    if (remote.reason && remote.reason !== 'empty') {
+      sourceNote = REASON[remote.reason] || '暂时读不到这个仓库的轮次。';
+    } else {
+      sourceNote = '这个仓库还没有打开的 round 议题。';
+    }
   } else {
     const wrap = readProgress(storage, builtinRound.roundId);
     const next = wrap ? quiz.hydrate(builtinRound, wrap.state) : quiz.initialState(builtinRound);
     adopt(builtinRound, next, '内置第一轮', remote.reason, next.stage !== 'intro');
   }
+  if (queryNote) {
+    sourceNote = sourceNote ? `${queryNote} ${sourceNote}` : queryNote;
+    queryNote = '';
+  }
   paint();
 }
 
-boot();
+function startApp() {
+  const previous = settings;
+  const applied = applyQueryOverrides(settings, globalThis.location ? globalThis.location.search : '');
+  settings = applied.settings;
+  if (applied.query.repoOk && repoSlug(settings) !== repoSlug(previous) && settings.owner !== previous.owner) {
+    settings.token = '';
+  }
+  if (applied.query.repoOk || applied.query.agentOk) {
+    writeSettings(rawStorage, settings);
+    syncAddressBar();
+  }
+  if (applied.query.repoOk === false) queryNote = applied.query.repoError;
+  if (applied.query.agentOk === false) {
+    queryNote = queryNote ? `${queryNote} ${applied.query.agentError}` : applied.query.agentError;
+  }
+  settingsDraft = draftFrom(settings);
+  bindSession();
+  boot();
+}
+
+startApp();

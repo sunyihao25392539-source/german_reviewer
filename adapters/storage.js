@@ -3,6 +3,7 @@
 
 export const LAST_KEY = 'german-review:last';
 export const ROUND_CACHE_LAST = 'german-review:round-cache';
+export const DEFAULT_STORAGE_SLUG = 'sunyihao25392539-source/german_reviewer';
 
 export function progressKey(roundId) {
   return `german-review:progress:${encodeURIComponent(roundId)}`;
@@ -10,6 +11,32 @@ export function progressKey(roundId) {
 
 export function roundCacheKey(roundId) {
   return `german-review:round:${encodeURIComponent(roundId)}`;
+}
+
+/**
+ * Default repo keeps the original keys so existing progress still loads.
+ * Any other owner/repo gets its own prefix and cannot overwrite that data.
+ */
+export function scopedStorageKey(key, repoSlug) {
+  const slug = String(repoSlug || DEFAULT_STORAGE_SLUG).trim();
+  if (!slug || slug.toLowerCase() === DEFAULT_STORAGE_SLUG.toLowerCase()) return key;
+  if (typeof key !== 'string' || !key.startsWith('german-review:')) return key;
+  return `german-review:repo:${slug}:${key.slice('german-review:'.length)}`;
+}
+
+export function createScopedStorage(storage, repoSlug) {
+  const inner = storage;
+  return {
+    getItem(key) {
+      return inner.getItem(scopedStorageKey(key, repoSlug));
+    },
+    setItem(key, value) {
+      return inner.setItem(scopedStorageKey(key, repoSlug), value);
+    },
+    removeItem(key) {
+      return inner.removeItem(scopedStorageKey(key, repoSlug));
+    },
+  };
 }
 
 export function createMemoryStorage(initial) {
