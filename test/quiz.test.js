@@ -218,7 +218,7 @@ test('a revealed sentence stays on screen after reload, and old feedback waits u
 });
 
 test('core modules do not touch the DOM or network', () => {
-  for (const file of ['grade.js', 'scheduler.js', 'quiz.js', 'result.js', 'round.js']) {
+  for (const file of ['grade.js', 'scheduler.js', 'quiz.js', 'result.js', 'round.js', 'vocab.js', 'report.js']) {
     const src = fs.readFileSync(new URL('../core/' + file, import.meta.url), 'utf8');
     assert.doesNotMatch(src, /\b(window|document|localStorage|sessionStorage|fetch|navigator|XMLHttpRequest)\b/);
     assert.doesNotMatch(src, /from ['"]\.\.\/(adapters|ui)\//);

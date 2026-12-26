@@ -15,6 +15,7 @@ https://sunyihao25392539-source.github.io/german_reviewer/
 5. 练完（做到一半也可以）点「提交结果」。会打开一张填好的 GitHub Issue：标题 `复习结果 <轮次> <日期>`，标签 `result`，指派给你，正文是一段结果 JSON。若窗口被拦截，用「复制结果」。
 6. 「重新开始本轮」会清掉这一轮在本机的进度。
 7. 右上角可以打开设置：选择 `Grok Bot` 或 `ChatGPT Dot`，填写自己的 `owner/repo` 和 GitHub Token。Token 只存在这台浏览器的 `localStorage`，不会写进链接。可用 `?repo=owner/repo&agent=chatgpt-dot` 打开指定仓库和助手。不同仓库的进度分开保存。
+8. 做题时可以点「反馈」报告题目错误，或点「提问」问知识点。右上角「词库」可以搜索、筛选、新增、修改和删除词条。有 Token 时直接提交到当前仓库；没有 Token 时打开预填的 GitHub Issue，或复制内容发给助手。收录词条时用原型：名词写单数，复数另写；动词写不定式。
 
 ## 架构（很短）
 
@@ -50,4 +51,4 @@ npm test
 
 两种不要一起开。当前 Source 是 GitHub Actions：推到 `main` 会跑「Deploy GitHub Pages」。
 
-议题标签 `result`（复习结果回传）和 `round`（一轮复习题目）已经建好。没有 `result` 时，预填链接里的标签会被 GitHub 忽略，指派触发不到「德语复习结果回传」。
+议题标签 `result`（复习结果回传）和 `round`（一轮复习题目）已经建好。反馈、提问和词库还需要 `fix`、`question`、`vocab`、`vocab-edit`。没有对应标签时，预填链接里的标签会被 GitHub 忽略。

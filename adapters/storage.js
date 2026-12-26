@@ -3,6 +3,8 @@
 
 export const LAST_KEY = 'german-review:last';
 export const ROUND_CACHE_LAST = 'german-review:round-cache';
+export const VOCAB_CACHE_KEY = 'german-review:vocab';
+export const VOCAB_PENDING_KEY = 'german-review:vocab-pending';
 export const DEFAULT_STORAGE_SLUG = 'sunyihao25392539-source/german_reviewer';
 
 export function progressKey(roundId) {
@@ -126,6 +128,46 @@ export function readLastRoundCache(storage) {
   const roundId = storage.getItem(ROUND_CACHE_LAST);
   if (!roundId) return null;
   return readRoundCache(storage, roundId);
+}
+
+export function readVocabCache(storage) {
+  const raw = storage.getItem(VOCAB_CACHE_KEY);
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw);
+    if (!data || data.v !== 1 || !data.snapshot) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function writeVocabCache(storage, record) {
+  if (!record || !record.snapshot) return false;
+  return storage.setItem(
+    VOCAB_CACHE_KEY,
+    JSON.stringify({
+      v: 1,
+      number: record.number ?? null,
+      updatedAt: record.updatedAt || '',
+      snapshot: record.snapshot,
+    }),
+  );
+}
+
+export function readVocabPending(storage) {
+  const raw = storage.getItem(VOCAB_PENDING_KEY);
+  if (!raw) return [];
+  try {
+    const data = JSON.parse(raw);
+    return data && data.v === 1 && Array.isArray(data.ops) ? data.ops : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeVocabPending(storage, ops) {
+  return storage.setItem(VOCAB_PENDING_KEY, JSON.stringify({ v: 1, ops: Array.isArray(ops) ? ops : [] }));
 }
 
 export function writeProgress(storage, round, state) {
