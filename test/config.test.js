@@ -73,6 +73,7 @@ test('setup prompt interpolates the configured repo and matches issue rules', ()
   const prompt = setupPrompt({ agent: 'chatgpt-dot', owner: 'alice', repo: 'notes' });
   assert.match(prompt, /alice\/notes/);
   assert.match(prompt, /vocab\.json/);
+  assert.match(prompt, /die Automaten/);
   assert.match(prompt, /60000/);
   assert.match(prompt, /复习轮次/);
   assert.match(prompt, /标签 `round`/);

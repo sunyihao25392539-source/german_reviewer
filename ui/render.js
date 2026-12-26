@@ -1,6 +1,7 @@
 // DOM for the review page. It only paints the view model from core/quiz.js.
 
 import { h } from './dom.js';
+import { renderAskModal, renderFixModal, renderVocabManager, studyTools, vocabChip } from './modals.js';
 import { renderSettings, renderSubmitHelper, sessionChip } from './settings.js';
 
 export { h };
@@ -51,7 +52,12 @@ function shell(ctx, ...body) {
       'div',
       { class: 'topbar' },
       h('p', { class: 'eyebrow', text: '词汇复习' }),
-      ctx.session ? sessionChip(ctx.session) : null,
+      h(
+        'div',
+        { class: 'topbar-actions' },
+        vocabChip(ctx.vocab && ctx.vocab.open),
+        ctx.session ? sessionChip(ctx.session) : null,
+      ),
     ),
     h('h1', { text: '德语词汇复习' }),
     h(
@@ -217,6 +223,7 @@ function renderFlip(ctx) {
   return shell(
     ctx,
     h('div', { class: 'meta' }, tagPill(ctx.model.tag), h('span', { text: ctx.model.indexLabel })),
+    studyTools(),
     h('div', { class: 'swipe-hint', dataset: { testid: 'swipe-hint', tone: '' } }),
     h(
       'div',
@@ -292,6 +299,7 @@ function renderMc(ctx) {
   return shell(
     ctx,
     h('div', { class: 'meta' }, tagPill(ctx.model.tag), h('span', { text: ctx.model.indexLabel })),
+    studyTools(),
     mc.de ? term(mc.de, mc.art, 'sm') : null,
     h('p', { class: 'q', text: mc.q }),
     ...mc.options.map((option, index) => {
@@ -358,6 +366,7 @@ function renderSpell(ctx) {
   return shell(
     ctx,
     h('div', { class: 'meta' }, tagPill(ctx.model.tag), h('span', { text: ctx.model.indexLabel })),
+    studyTools(),
     h('p', { class: 'subhead', text: '请写出对应的德语' }),
     h('p', { class: 'headline', text: spell.headline }),
     spell.sub ? h('p', { class: 'subhead', text: spell.sub }) : null,
@@ -409,6 +418,7 @@ function renderSentence(ctx) {
   return shell(
     ctx,
     h('div', { class: 'meta' }, tagPill(ctx.model.tag), h('span', { text: ctx.model.indexLabel })),
+    studyTools(),
     h('p', { class: 'subhead', text: '请用德语写' }),
     term(sen.de, sen.art, 'md'),
     h('p', { class: 'headline', text: sen.zh }),
@@ -642,7 +652,13 @@ export function render(root, ctx) {
   else if (model.stage === 'sentence') view = renderSentence(ctx);
   else view = renderDone(ctx);
   const overlay = ctx.session ? renderSettings(ctx.session) : null;
-  root.replaceChildren(...[view, overlay].filter(Boolean));
+  const extras = [
+    overlay,
+    renderFixModal(ctx.fix),
+    renderAskModal(ctx.ask),
+    renderVocabManager(ctx.vocab),
+  ];
+  root.replaceChildren(...[view, ...extras].filter(Boolean));
   if (ctx.animateFlip && model.card && model.card.flipped) {
     const flipper = root.querySelector('.flipper');
     requestAnimationFrame(() => {
@@ -652,6 +668,26 @@ export function render(root, ctx) {
   if (ctx.session && ctx.session.open) {
     const focus = root.querySelector('#settings-repo');
     if (focus && ctx.session.focusField) focus.focus();
+  }
+  if (ctx.fix && ctx.fix.open && ctx.fix.focus) {
+    const note = root.querySelector('#fix-note');
+    if (note) note.focus();
+  }
+  if (ctx.ask && ctx.ask.open && ctx.ask.focus) {
+    const ask = root.querySelector('#ask-text');
+    if (ask) ask.focus();
+  }
+  if (ctx.vocab && ctx.vocab.open && ctx.vocab.focusSearch) {
+    const search = root.querySelector('#vocab-search');
+    if (search) {
+      search.focus();
+      const end = search.value.length;
+      search.setSelectionRange(end, end);
+    }
+  }
+  if (ctx.vocab && ctx.vocab.open && ctx.vocab.form && ctx.vocab.focusForm) {
+    const de = root.querySelector('#vocab-de');
+    if (de) de.focus();
   }
 }
 
@@ -665,7 +701,12 @@ export function renderLoading(root, ctx) {
         'div',
         { class: 'topbar' },
         h('p', { class: 'eyebrow', text: '词汇复习' }),
-        session ? sessionChip(session) : null,
+        h(
+          'div',
+          { class: 'topbar-actions' },
+          vocabChip(false),
+          session ? sessionChip(session) : null,
+        ),
       ),
       h('p', { class: 'loading', text: '正在读取最新轮次…' }),
     ),

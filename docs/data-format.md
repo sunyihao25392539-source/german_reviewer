@@ -1,6 +1,6 @@
 # 数据格式
 
-网页和更新词库的助手之间只通过 GitHub Issue 交换两份 JSON。本文是最终约定。本地进度不进 Issue。
+网页和更新词库的助手之间通过 GitHub Issue 交换 JSON。本文是最终约定。本地进度不进 Issue。
 
 ## 和初稿的差异
 
@@ -275,3 +275,94 @@ GitHub 限制：议题正文最多 65536 字符，每条评论也最多 65536 �
 每答一题，以及默写/造句的草稿，都会立刻重写这份记录。词再多也按 `roundId` 存，做到第几题就从第几题继续。
 
 另外，最近一次从 GitHub 成功拼好的轮次缓存在 `german-review:round:<roundId>`，指针是 `german-review:round-cache`。内容是 `{v:1, number, updatedAt, round}`。这不是进度，只是接口失败时的词表备份。非默认仓库同样加 `repo:<owner>/<repo>:` 前缀。
+
+词库快照缓存在 `german-review:vocab`，未同步的词库变更缓存在 `german-review:vocab-pending`。
+
+## 题目反馈（网页 → Issue，schema v1）
+
+学习页上的「反馈」只报告题目或词条需要改正的地方。标题 `题目反馈 <roundId> <item.id>`，标签 `fix`，指派仓库主人。正文一个 json 代码块：
+
+```json
+{
+  "v": 1,
+  "type": "fix",
+  "roundId": "r-20261201-1",
+  "date": "2026-12-26",
+  "stage": "mc",
+  "item": { "id": "paket", "de": "Paket", "zh": "包裹" },
+  "question": "“包裹”的正确写法（含冠词）是？",
+  "category": "wrong_answer",
+  "note": "选项 B 把冠词写错了"
+}
+```
+
+`stage` 为 `flip` / `mc` / `spell` / `sentence`。`category` 为 `wrong_answer`（题干/答案有误）、`lemma_form`（原型/词形不对）、`meaning`（中文释义不准）、`other`。这不是知识点提问。
+
+## 知识点提问（网页 → Issue，schema v1）
+
+「提问」用来问语法、词性或用法。标题 `知识点提问 <item.de>`，标签 `question`。正文：
+
+```json
+{
+  "v": 1,
+  "type": "question",
+  "roundId": "r-20261201-1",
+  "date": "2026-12-26",
+  "stage": "flip",
+  "item": { "id": "automat", "de": "Automat", "zh": "自动售货机；机器" },
+  "question": "Automat",
+  "ask": "词性/冠词怎么记？"
+}
+```
+
+助手应在对话里回答，不要把它当成改题。
+
+## 词库快照（Issue → 网页，schema v1）
+
+保持一张打开的议题，标题 `词库快照`，标签 `vocab`。页面读最新一张。正文：
+
+```json
+{
+  "v": 1,
+  "updated": "2026-12-26",
+  "total": 267,
+  "entries": [
+    {
+      "id": "automat",
+      "de": "der Automat",
+      "art": "der",
+      "pos": "名词",
+      "plural": "die Automaten",
+      "forms": "n-Deklination",
+      "zh": "自动售货机；机器",
+      "known": "模糊",
+      "next_review": "2026-12-27",
+      "source": "grok-bot-chat",
+      "note": ""
+    }
+  ]
+}
+```
+
+`de` 必须是原型：名词用单数，复数放 `plural`；动词用不定式。听到 `die Automaten` 时，应收录 `der Automat`，不要把复数当成词条本身。
+
+词很多时，按大轮次同样拆分：正文带 `parts`，评论为 `{"part": n, "entries": [...]}`。没有 vocab 议题时，页面仍可浏览当前轮次并提交变更。
+
+## 词库变更（网页 → Issue，schema v1）
+
+标题 `词库变更 <YYYY-MM-DD>`，标签 `vocab-edit`。正文：
+
+```json
+{
+  "v": 1,
+  "type": "vocab-edit",
+  "date": "2026-12-26",
+  "ops": [
+    { "op": "add", "entry": { "de": "der Automat", "art": "der", "pos": "名词", "plural": "die Automaten", "forms": "n-Deklination", "zh": "自动售货机；机器", "note": "" } },
+    { "op": "update", "id": "automat", "entry": { "zh": "自动售货机" } },
+    { "op": "delete", "id": "automat" }
+  ]
+}
+```
+
+助手按 `ops` 更新词库，规范化原型，再发布新的 `vocab` 快照。

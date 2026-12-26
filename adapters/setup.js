@@ -52,15 +52,16 @@ function vocabBlock(agentName) {
     '```',
     '名词必须有 art：der / die / das。每次改 vocab.json 之前，先复制一份带时间戳的备份。',
     `${agentName} 在对话里听到新的德语单词时，自动补进这份词库（补全词性、中文义、例句；名词补冠词）。`,
+    '收录原型，不要收录变化形式：名词写单数并带冠词，复数另写；动词写不定式原形。例如听到 die Automaten，应收录 der Automat，plural 为 die Automaten，不要把 die Automaten 当成词条本身。',
   ].join('\n');
 }
 
 function protocolBlock(slug) {
   return [
-    `复习页通过 GitHub Issue 和你交换两份 JSON，约定以仓库文档为准。目标仓库：${slug}。`,
+    `复习页通过 GitHub Issue 和你交换 JSON，约定以仓库文档为准。目标仓库：${slug}。`,
     '页面地址：' + PAGE_URL + `?repo=${encodeURIComponent(slug)}`,
     '',
-    '标签：round = 一轮复习题目；result = 复习结果回传。没有这两个标签就先创建。',
+    '标签：round = 一轮复习题目；result = 复习结果回传；fix = 题目报错/修正；question = 知识点提问；vocab = 词库快照；vocab-edit = 词库变更。没有这些标签就先创建。',
     '',
     '发布一轮：',
     '- 新开一张 open 议题，标题 `复习轮次 <roundId>`，标签 `round`。roundId 形如 `r-YYYYMMDD-n`。',
@@ -99,7 +100,24 @@ function protocolBlock(slug) {
     '批改与排期：',
     '- 批改翻卡、选词义、默写，以及所有带 senTyped 的造句。造句 verdict 用 ok / alt / partial / wrong，fix 不要留空，why 用中文。',
     '- 艾宾浩斯间隔只看翻卡、选义和默写，不看造句对错：选义或默写错了 → 1 天；翻卡不是认识 → 2 天；错题线索即使全对 → 2 天；新词全对 → 4 天；旧词全对 → 7 天。做错、模糊、不认识的词按上面的间隔回到复习队列。',
-    '- 处理完后关闭对应的 result 议题，更新 vocab.json，再发布下一轮 round 议题。',
+    '- 处理完后关闭对应的 result 议题，更新 vocab.json，再发布下一轮 round 议题，并更新 vocab 快照议题。',
+    '',
+    '题目反馈（fix）：',
+    '- 标题 `题目反馈 <roundId> <item.id>`，标签 `fix`，指派仓库主人。正文一个 json：{ v:1, type:"fix", roundId, date, stage, item:{id,de,zh}, question, category, note }。',
+    '- category 为 wrong_answer / lemma_form / meaning / other。这是改题或改词，不是讲解。核对后修正 round / vocab，必要时在对话里简短确认，然后关闭该议题。',
+    '',
+    '知识点提问（question）：',
+    '- 标题 `知识点提问 <item.de>`，标签 `question`。正文一个 json：{ v:1, type:"question", roundId, date, stage, item:{id,de,zh}, question, ask }。',
+    '- 这是语法或用法问题。请在对话里用中文回答，不要改题。回答后关闭该议题。',
+    '',
+    '词库快照（vocab）：',
+    '- 保持一张打开的 vocab 议题，标题 `词库快照`。正文一个 json：{ v:1, updated, total, entries:[{ id, de, art?, pos, plural?, forms?, zh, known?, next_review?, source?, note? }] }。',
+    '- de 必须是原型。名词 de 带冠词或另写 art；复数放 plural。词很多时按 round 的办法拆：正文 parts>1，评论 {"part":n,"entries":[...]}。',
+    '- 页面读最新一张打开的 vocab 议题。没有这张议题时，页面仍可浏览当前轮次并提交 vocab-edit。',
+    '',
+    '词库变更（vocab-edit）：',
+    '- 标题 `词库变更 <YYYY-MM-DD>`，标签 `vocab-edit`。正文 { v:1, type:"vocab-edit", date, ops:[{op:"add"|"update"|"delete", id?, entry?}] }。',
+    '- 按 ops 更新 vocab.json，规范化原型（die Automaten → der Automat + plural），再发布新的 vocab 快照并关闭已处理的 vocab-edit。',
   ].join('\n');
 }
 
@@ -114,13 +132,13 @@ export function setupPrompt(settings) {
       '请立刻完成初始化，并在之后持续按同一套约定工作：',
       '',
       `1. 使用你的 GitHub 连接访问 ${slug}。这是一个启用了 Issues 的仓库。先确认你能列出 Issues。若 GitHub 插件只能读、不能写，就改用你云电脑上的浏览器或已登录的 GitHub 工具创建、评论和关闭议题。`,
-      '2. 若仓库还是空的：创建标签 round 和 result；根据我已经会的内容或你向我确认的水平，准备第一轮题目并发布。',
+      '2. 若仓库还是空的：创建标签 round、result、fix、question、vocab、vocab-edit；根据我已经会的内容或你向我确认的水平，准备第一轮题目并发布。',
       `3. ${vocabBlock(name)}`,
       '4. 在你的云电脑上保存并维护 vocab.json。云电脑上的文件与我浏览器里的进度是分开的。',
       '',
       protocolBlock(slug),
       '',
-      '做完初始化后，回复我：仓库是否可写、vocab.json 路径、第一轮 round 议题的编号和链接。之后我每提交一次结果，就读取 result 议题、批改、更新排期、关闭已处理议题，并发布下一轮。',
+      '做完初始化后，回复我：仓库是否可写、vocab.json 路径、第一轮 round 议题的编号和链接。之后我每提交一次结果，就读取 result 议题、批改、更新排期、关闭已处理议题，并发布下一轮。看到 fix / question / vocab-edit 议题时按约定处理。',
     ].join('\n');
   }
   return [
@@ -132,7 +150,7 @@ export function setupPrompt(settings) {
     '',
     protocolBlock(slug),
     '',
-    '初始化完成后告诉我第一轮议题编号。之后按同样流程处理每一次提交。',
+    '初始化完成后告诉我第一轮议题编号。之后按同样流程处理每一次提交，以及 fix、question、vocab-edit 议题。',
   ].join('\n');
 }
 

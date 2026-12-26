@@ -1,9 +1,17 @@
 // Sync port. GitHub issues today (public REST, no token); a WeChat build
 // can replace loadLatestRound with a cloud function that returns a round.
 
+import { issueBody } from '../core/report.js';
 import { buildResultDocument, fenceJson } from '../core/result.js';
 import { assembleRound, extractJsonBlocks, validateRound } from '../core/round.js';
-import { readLastRoundCache, readRoundCache, writeRoundCache } from './storage.js';
+import { assembleVocab } from '../core/vocab.js';
+import {
+  readLastRoundCache,
+  readRoundCache,
+  readVocabCache,
+  writeRoundCache,
+  writeVocabCache,
+} from './storage.js';
 
 export const DEFAULT_OWNER = 'sunyihao25392539-source';
 export const DEFAULT_REPO = 'german_reviewer';
@@ -255,25 +263,61 @@ export async function createResultIssues(submission, opts = {}) {
   const parts = submission && submission.parts && submission.parts.length ? submission.parts : [submission];
   const created = [];
   for (const part of parts) {
-    const posted = await githubFetch(doFetch, `https://api.github.com/repos/${target.owner}/${target.repo}/issues`, {
-      token: target.token,
-      timeoutMs,
-      method: 'POST',
-      body: {
+    const posted = await createGitHubIssue(
+      {
         title: part.title,
         body: part.body,
         labels: ['result'],
         assignees: [target.assignee],
       },
-    });
+      { ...opts, fetchImpl: doFetch, timeoutMs },
+    );
     if (!posted.ok) return { ok: false, reason: posted.reason, created };
-    created.push({
-      number: posted.data && posted.data.number,
-      url: (posted.data && posted.data.html_url) || '',
-      title: part.title,
-    });
+    created.push(posted.issue);
   }
   return { ok: true, issues: created };
+}
+
+export function prepareLabeledIssue({ title, doc, labels }, opts = {}) {
+  const target = resolveTarget(opts);
+  const body = issueBody(doc);
+  const labelText = Array.isArray(labels) ? labels.join(',') : labels;
+  const url = buildGitHubIssueUrl({
+    owner: target.owner,
+    repo: target.repo,
+    title,
+    body,
+    labels: labelText,
+    assignees: target.assignee,
+  });
+  return { title, body, url, doc, labels: Array.isArray(labels) ? labels : [labelText] };
+}
+
+export async function createGitHubIssue(issue, opts = {}) {
+  const target = resolveTarget(opts);
+  if (!target.token) return { ok: false, reason: 'auth' };
+  const doFetch = opts.fetchImpl || globalThis.fetch;
+  const timeoutMs = opts.timeoutMs ?? 12000;
+  const posted = await githubFetch(doFetch, `https://api.github.com/repos/${target.owner}/${target.repo}/issues`, {
+    token: target.token,
+    timeoutMs,
+    method: 'POST',
+    body: {
+      title: issue.title,
+      body: issue.body,
+      labels: issue.labels,
+      assignees: issue.assignees || [target.assignee],
+    },
+  });
+  if (!posted.ok) return posted;
+  return {
+    ok: true,
+    issue: {
+      number: posted.data && posted.data.number,
+      url: (posted.data && posted.data.html_url) || '',
+      title: issue.title,
+    },
+  };
 }
 
 /**
@@ -371,6 +415,94 @@ export function createGitHubSync(opts = {}) {
       return {
         ok: true,
         round: assembled.round,
+        label: `GitHub #${newest.number}`,
+        via: 'github',
+        number: newest.number,
+      };
+    },
+
+    /**
+     * Newest open issue labeled `vocab`. Same cache and comment rules as rounds.
+     */
+    async loadLatestVocab() {
+      const listed = await fetchJson(
+        `https://api.github.com/repos/${owner}/${repo}/issues` +
+          '?state=open&labels=vocab&sort=created&direction=desc&per_page=10',
+      );
+      const cached = storage ? readVocabCache(storage) : null;
+      if (!listed.ok) {
+        if (cached) {
+          return {
+            ok: true,
+            snapshot: cached.snapshot,
+            label: `本机缓存 #${cached.number || '?'}`,
+            via: 'cache',
+            number: cached.number,
+            reason: listed.reason,
+          };
+        }
+        return listed;
+      }
+      if (!Array.isArray(listed.data)) return { ok: false, reason: 'invalid' };
+      const issues = listed.data.filter((issue) => issue && !issue.pull_request);
+      if (!issues.length) return { ok: false, reason: 'empty' };
+      issues.sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0));
+      const newest = issues[0];
+      if (cached && cached.number === newest.number && cached.updatedAt === (newest.updated_at || '')) {
+        return {
+          ok: true,
+          snapshot: cached.snapshot,
+          label: `GitHub #${newest.number}`,
+          via: 'github',
+          number: newest.number,
+        };
+      }
+      const blocks = extractJsonBlocks(newest.body || '');
+      const multipart = blocks.find(
+        (block) => block && block.v === 1 && Number.isInteger(block.parts) && block.parts > 1,
+      );
+      let assembled;
+      if (!multipart) {
+        assembled = { ok: false, errors: ['body'] };
+        for (const block of blocks) {
+          assembled = assembleVocab(
+            '```json\n' + JSON.stringify(block) + '\n```',
+            [],
+            extractJsonBlocks,
+          );
+          if (assembled.ok) break;
+        }
+      } else {
+        const comments = await fetchJson(
+          `https://api.github.com/repos/${owner}/${repo}/issues/${newest.number}/comments?per_page=100`,
+        );
+        if (!comments.ok) {
+          if (cached) {
+            return {
+              ok: true,
+              snapshot: cached.snapshot,
+              label: `本机缓存 #${cached.number || '?'}`,
+              via: 'cache',
+              number: cached.number,
+              reason: comments.reason,
+            };
+          }
+          return { ok: false, reason: comments.reason };
+        }
+        if (!Array.isArray(comments.data)) return { ok: false, reason: 'invalid' };
+        assembled = assembleVocab(newest.body || '', comments.data, extractJsonBlocks);
+      }
+      if (!assembled.ok) return { ok: false, reason: 'invalid' };
+      if (storage) {
+        writeVocabCache(storage, {
+          number: newest.number,
+          updatedAt: newest.updated_at || '',
+          snapshot: assembled.snapshot,
+        });
+      }
+      return {
+        ok: true,
+        snapshot: assembled.snapshot,
         label: `GitHub #${newest.number}`,
         via: 'github',
         number: newest.number,
